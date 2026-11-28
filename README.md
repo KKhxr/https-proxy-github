@@ -17,6 +17,14 @@ or from a manual upload.
 
 ![Intranet HTTPS Proxy](docs/cover.png)
 
+> ⚠️ **Disclaimer**
+> This project is provided **"as is"**, for learning and self-hosted use. It has **not**
+> been through a professional security audit, and **the code may contain bugs or
+> vulnerabilities** — including issues that could expose your intranet. Deploy it at your
+> own risk, test it in a staging environment first, and keep your own backups. The authors
+> accept **no liability** for any direct or indirect loss, data breach or service outage
+> caused by using this project. See [LICENSE](LICENSE) for the full warranty disclaimer.
+
 ---
 
 ## Contents
@@ -489,6 +497,10 @@ DATA_DIR=/tmp/proxy-dev APP_SECRET=dev COOKIE_SECURE=0 NGINX_SKIP_RELOAD=1 \
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+By using this software you accept the disclaimer above and the MIT warranty clause:
+it comes with **no warranty of any kind**, and the authors are not liable for any
+damages arising from its use.
 
 ---
 

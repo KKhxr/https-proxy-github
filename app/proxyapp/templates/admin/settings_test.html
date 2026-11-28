@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}连接测试 · {{ app_name }}{% endblock %}
+{% block content %}
+<h2>step-ca / ACME 连接测试</h2>
+<p class="muted">
+  测试使用<strong>已保存</strong>的设置。修改配置后请先回设置页点“保存设置”，再测试。
+</p>
+<p class="small muted">
+  CA URL：<span class="mono">{{ ca_url or '未填写' }}</span> ·
+  Provisioner：<span class="mono">{{ provisioner or '未填写' }}</span> ·
+  ACME：<span class="mono">{{ acme_dir or '未填写' }}</span>
+</p>
+
+{% set errors = checks | selectattr('status', 'equalto', 'err') | list %}
+{% set warns = checks | selectattr('status', 'equalto', 'warn') | list %}
+{% if errors %}
+  <div class="flash err">有 {{ errors|length }} 项失败，请按下面的提示修正。</div>
+{% elif warns %}
+  <div class="flash ok">连接可用，但有 {{ warns|length }} 项提示需要留意。</div>
+{% else %}
+  <div class="flash ok">全部检查通过。</div>
+{% endif %}
+
+<div class="grid cols-2">
+  {% for c in checks %}
+  <div class="card">
+    <div class="inline" style="justify-content:space-between">
+      <strong>{{ c.name }}</strong>
+      {% if c.status == 'ok' %}
+        <span class="badge ok">通过</span>
+      {% elif c.status == 'warn' %}
+        <span class="badge warn">提示</span>
+      {% else %}
+        <span class="badge err">失败</span>
+      {% endif %}
+    </div>
+    <div class="small mono mt" style="white-space:pre-wrap">{{ c.detail }}</div>
+  </div>
+  {% endfor %}
+</div>
+
+<div class="inline mt">
+  <a class="btn" href="/admin/settings/test-step">重新测试</a>
+  <a class="btn secondary" href="/admin/settings">返回设置</a>
+</div>
+{% endblock %}

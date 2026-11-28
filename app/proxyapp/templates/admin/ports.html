@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block title %}端口 · {{ app_name }}{% endblock %}
+{% block content %}
+<h2>端口分配</h2>
+
+<div class="card">
+  <h3>待审批申请</h3>
+  <table class="table">
+    <thead><tr><th>用户</th><th>端口</th><th>用途</th><th>申请时间</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for r in requests if r['status'] == 'pending' %}
+      <tr>
+        <td>{{ r['username'] }}</td>
+        <td class="mono">{{ r['port'] }}</td>
+        <td>{{ r['purpose'] or '-' }}</td>
+        <td class="small">{{ r['created_at']|dt }}</td>
+        <td class="actions">
+          <form method="post" action="/admin/ports/requests/{{ r['id'] }}/approve">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button class="btn small" type="submit">批准</button>
+          </form>
+          <form method="post" action="/admin/ports/requests/{{ r['id'] }}/reject">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button class="btn danger small" type="submit">拒绝</button>
+          </form>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="5" class="muted">没有待审批的端口申请</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div class="card">
+  <h3>已分配端口</h3>
+  <table class="table">
+    <thead><tr><th>用户</th><th>端口</th><th>映射数</th><th>备注</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for p in ports %}
+      <tr>
+        <td>{{ p['username'] }}</td>
+        <td class="mono">{{ p['port'] }}</td>
+        <td>{{ p['mapping_count'] }}</td>
+        <td class="small">{{ p['note'] or '-' }}</td>
+        <td class="actions">
+          <form method="post" action="/admin/ports/{{ p['id'] }}/revoke">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button class="btn secondary small" type="submit" {{ 'disabled' if p['mapping_count'] }}>回收</button>
+          </form>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="5" class="muted">还没有分配端口</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div class="card">
+  <h3>历史申请</h3>
+  <table class="table">
+    <thead><tr><th>用户</th><th>端口</th><th>状态</th><th>时间</th></tr></thead>
+    <tbody>
+    {% for r in requests if r['status'] != 'pending' %}
+      <tr>
+        <td>{{ r['username'] }}</td>
+        <td class="mono">{{ r['port'] }}</td>
+        <td><span class="badge {{ 'ok' if r['status'] == 'approved' else 'err' }}">{{ r['status'] }}</span></td>
+        <td class="small">{{ r['decided_at']|dt }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="4" class="muted">暂无</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

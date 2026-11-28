@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}证书历史 · {{ app_name }}{% endblock %}
+{% block content %}
+<h2>证书历史</h2>
+<p><a href="/admin/certs">← 返回证书列表</a></p>
+
+<div class="card">
+  <h3>当前证书 #{{ cert['id'] }}</h3>
+  <dl class="kv">
+    <dt>用途</dt><dd>{{ cert['kind'] }}{% if cert['mapping_id'] %} · 映射 {{ cert['mapping_id'] }}{% endif %}</dd>
+    <dt>名称</dt><dd>{{ cert['common_name'] or '-' }}</dd>
+    <dt>SAN</dt><dd class="mono">{{ cert['sans'] }}</dd>
+    <dt>到期</dt><dd>{{ (cert['not_after']|days) if cert['not_after'] else '-' }}</dd>
+    <dt>指纹</dt><dd class="mono small">{{ cert['fingerprint'] or '-' }}</dd>
+  </dl>
+</div>
+
+<div class="card">
+  <h3>历史快照</h3>
+  <table class="table">
+    <thead><tr><th>时间</th><th>备注</th><th>名称</th><th>到期</th><th>指纹</th><th>状态</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for h in rows %}
+      <tr>
+        <td class="small">{{ h['created_at']|dt }}</td>
+        <td class="small">{{ h['note'] or '' }}</td>
+        <td>{{ h['common_name'] or '-' }}</td>
+        <td>{{ (h['not_after']|days) if h['not_after'] else '-' }}</td>
+        <td class="mono small">{{ (h['fingerprint'] or '')[:23] }}</td>
+        <td class="small">{{ '已回滚过' if h['restored_at'] else '可回滚' }}</td>
+        <td class="actions">
+          <form method="post" action="/admin/certs/history/{{ h['id'] }}/restore" onsubmit="return confirm('回滚到这张证书？当前证书会被覆盖。')">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button class="btn secondary small" type="submit">回滚</button>
+          </form>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="7" class="muted">还没有历史快照。下一次续签/重新签发时会自动生成。</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

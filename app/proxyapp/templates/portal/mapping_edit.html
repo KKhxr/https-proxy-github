@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}编辑映射 · {{ app_name }}{% endblock %}
+{% block content %}
+{% set mode_labels = {
+  'http-http': 'HTTP 入口 → HTTP 上游',
+  'http-https': 'HTTP 入口 → HTTPS 上游',
+  'https-http': 'HTTPS 入口 → HTTP 上游',
+  'https-https': 'HTTPS 入口 → HTTPS 上游'
+} %}
+<h2>编辑映射</h2>
+<p class="muted">
+  端口 <span class="mono">{{ mapping['port'] }}</span> 是管理员分配的，不能在这里修改。
+  当前状态：<span class="badge {{ 'ok' if mapping['status'] == 'active' else ('warn' if mapping['status'] == 'pending_cert' else 'err') }}">{{ mapping['status'] }}</span>
+</p>
+<p><a href="/portal">← 返回我的服务</a></p>
+
+{% if error %}<div class="flash err">{{ error }}</div>{% endif %}
+
+<div class="card narrow">
+  <form method="post" action="/portal/mappings/{{ mapping['id'] }}/edit">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+
+    <label>名称 <span class="hint">（HTTPS 模式下作为证书 SAN，需是域名或 IP）</span></label>
+    <input type="text" name="name" value="{{ mapping['name'] }}" required maxlength="80">
+
+    <label>模式</label>
+    <select name="mode" required>
+      {% for m in modes %}
+      <option value="{{ m }}" {{ 'selected' if mapping['mode'] == m }}>{{ mode_labels.get(m, m) }}</option>
+      {% endfor %}
+    </select>
+    <p class="muted small">
+      第一个协议是浏览器访问这个映射端口时使用的协议，第二个是代理到上游使用的协议。
+      要让浏览器地址栏变成 <span class="mono">https://</span>，请选 <span class="mono">https-*</span>。
+    </p>
+
+    <label>上游地址</label>
+    <input type="text" name="upstream" value="{{ mapping['upstream'] }}" required placeholder="192.0.2.10:8080（http 或 https）">
+
+    <label>访问域名 <span class="hint">（可选，20080 跳转用）</span></label>
+    <input type="text" name="public_host" value="{{ mapping['public_host'] or '' }}">
+
+    <label>路径前缀</label>
+    <input type="text" name="public_path" value="{{ mapping['public_path'] or '/' }}">
+
+    <label class="inline" style="font-weight:400">
+      <input type="checkbox" name="upstream_tls_verify" {{ 'checked' if mapping['upstream_tls_verify'] }}> 校验上游 HTTPS 证书
+    </label>
+
+    <label class="inline" style="font-weight:400">
+      <input type="checkbox" name="access_https" {{ 'checked' if mapping['token_page_https'] }}> 访问令牌页面强制 HTTPS
+    </label>
+    <p class="muted small">
+      HTTP 映射勾选后，输入令牌会跳到 20443 的 HTTPS 页面；不勾选则在当前映射端口输入。
+      HTTPS 映射本身已是 HTTPS。
+    </p>
+
+    {% if cert %}
+      <div class="warnbox mt">
+        当前证书已签发：{{ cert['common_name'] }}（{{ cert['not_after']|days }}）。
+        证书 SAN 以映射名称为首项，不能在这里修改；如需更换名称/域名，请先申请新证书。
+      </div>
+    {% else %}
+      <label>附加域名 / IP <span class="hint">（可选，逗号分隔；名称会自动作为第一个 SAN）</span></label>
+      <input type="text" name="identifiers" value="{{ identifiers }}" placeholder="app.example.lan 或 192.0.2.10">
+      <p class="muted small">改成 HTTPS 模式会提交证书申请，管理员批准后生效；映射名称必须能作为域名或 IP。</p>
+    {% endif %}
+
+    <button class="btn mt" type="submit">保存修改</button>
+  </form>
+</div>
+{% endblock %}

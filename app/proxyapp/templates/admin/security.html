@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}安全 · {{ app_name }}{% endblock %}
+{% block content %}
+<h2>账号安全</h2>
+
+{% if user['force_key_reenroll'] %}
+<div class="warnbox">
+  用户名或密码已变更，旧的 login-proxy.key 已失效。
+  <a href="/admin/security/key">现在生成并下载新的 login-proxy.key</a>。
+</div>
+{% endif %}
+
+<div class="card">
+  <h3>登录密钥</h3>
+  {% if user['key_public_pem'] %}
+    <p><span class="badge ok">已绑定</span> 创建于 {{ user['key_created_at']|dt }}</p>
+    <p class="muted small">当前管理员登录 = 密码 + login-proxy.key 签名。私钥只在你手里。</p>
+    <a class="btn secondary" href="/admin/security/key">重新生成密钥</a>
+  {% else %}
+    <p><span class="badge err">未绑定</span> 管理员登录目前只有密码。</p>
+    <a class="btn" href="/admin/security/key">生成 login-proxy.key</a>
+  {% endif %}
+</div>
+
+<div class="grid cols-2">
+  <div class="card">
+    <h3>修改密码</h3>
+    {% if error %}<div class="flash err">{{ error }}</div>{% endif %}
+    <form method="post" action="/admin/security/password">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <label>当前密码</label>
+      <input type="password" name="current_password" required autocomplete="current-password">
+      <label>新密码</label>
+      <input type="password" name="new_password" required autocomplete="new-password">
+      <label>确认新密码</label>
+      <input type="password" name="confirm" required autocomplete="new-password">
+      <button class="btn mt" type="submit">修改密码</button>
+      <p class="muted small">改密后旧 key 立即失效，需要重新下载。</p>
+    </form>
+  </div>
+
+  <div class="card">
+    <h3>修改用户名</h3>
+    <form method="post" action="/admin/security/username">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <label>当前密码</label>
+      <input type="password" name="current_password" required autocomplete="current-password">
+      <label>新用户名</label>
+      <input type="text" name="username" required pattern="[A-Za-z0-9_.-]{3,32}" value="{{ user['username'] }}">
+      <button class="btn mt" type="submit">修改用户名</button>
+      <p class="muted small">用户名和 key 绑定，改名后旧 key 失效。</p>
+    </form>
+  </div>
+</div>
+{% endblock %}

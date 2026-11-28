@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{{ app_name }}{% endblock %}</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body class="surface-{{ surface }}">
+{% if user %}
+{% set path = request.url.path %}
+<header class="topbar">
+  <a class="brand" href="{{ '/admin' if user['role'] == 'admin' and surface in ('admin', 'admin-http', 'direct') else '/portal' }}">内网 HTTPS 代理</a>
+  <nav>
+    {% if user['role'] == 'admin' and surface in ('admin', 'admin-http', 'direct') %}
+      <a href="/admin" class="{{ 'active' if path == '/admin' or path == '/admin/' else '' }}">概览</a>
+      <a href="/admin/users" class="{{ 'active' if path.startswith('/admin/users') else '' }}">用户</a>
+      <a href="/admin/ports" class="{{ 'active' if path.startswith('/admin/ports') else '' }}">端口</a>
+      <a href="/admin/mappings" class="{{ 'active' if path.startswith('/admin/mappings') else '' }}">映射</a>
+      <a href="/admin/certs" class="{{ 'active' if path.startswith('/admin/certs') or path.startswith('/admin/challenges') else '' }}">证书</a>
+      <a href="/admin/logs" class="{{ 'active' if path.startswith('/admin/logs') else '' }}">日志</a>
+      <a href="/admin/settings" class="{{ 'active' if path.startswith('/admin/settings') else '' }}">设置</a>
+      <a href="/admin/security" class="{{ 'active' if path.startswith('/admin/security') else '' }}">安全</a>
+    {% else %}
+      <a href="/portal" class="{{ 'active' if path == '/portal' or path == '/portal/' else '' }}">我的服务</a>
+      <a href="/portal/ports" class="{{ 'active' if path.startswith('/portal/ports') else '' }}">申请端口</a>
+      <a href="/portal/mappings/new" class="{{ 'active' if path.startswith('/portal/mappings/new') else '' }}">新建映射</a>
+      <a href="/portal/password" class="{{ 'active' if path.startswith('/portal/password') else '' }}">改密码</a>
+    {% endif %}
+  </nav>
+  <span class="who">{{ user['username'] }}</span>
+  <form method="post" action="/logout">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <button class="btn secondary small" type="submit">退出</button>
+  </form>
+</header>
+{% endif %}
+
+<main class="container">
+  {% if surface == 'admin-http' %}
+  <div class="warnbox">
+    <strong>警告：</strong>当前通过 HTTP 管理接口访问，密码和会话可能被内网窃听。请尽快在设置里关闭“HTTP 管理接口”。
+  </div>
+  {% endif %}
+  {% set flash = request.state.flash %}
+  {% if flash %}
+  <div class="flash {{ flash.kind }}" id="flash-message">{{ flash.text }}</div>
+  <script>
+    setTimeout(function () { window.location.reload(); }, 2000);
+  </script>
+  {% endif %}
+  {% block content %}{% endblock %}
+</main>
+</body>
+</html>

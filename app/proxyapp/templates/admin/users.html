@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}用户 · {{ app_name }}{% endblock %}
+{% block content %}
+<h2>用户</h2>
+
+<div class="card">
+  <h3>新建普通用户</h3>
+  <form method="post" action="/admin/users">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <div class="grid cols-3">
+      <div>
+        <label>用户名</label>
+        <input type="text" name="username" required pattern="[A-Za-z0-9_.-]{3,32}">
+      </div>
+      <div>
+        <label>初始密码</label>
+        <input type="password" name="password" required autocomplete="new-password">
+      </div>
+      <div style="display:flex;align-items:flex-end">
+        <button class="btn" type="submit">创建</button>
+      </div>
+    </div>
+    <p class="muted small">普通用户首次登录必须改密码；默认没有端口，需要先申请并审批。</p>
+  </form>
+</div>
+
+<div class="card">
+  <h3>全部用户</h3>
+  <table class="table">
+    <thead><tr><th>ID</th><th>用户名</th><th>角色</th><th>状态</th><th>端口</th><th>映射</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for u in users %}
+      <tr>
+        <td>{{ u['id'] }}</td>
+        <td>{{ u['username'] }}</td>
+        <td>{{ u['role'] }}</td>
+        <td><span class="badge {{ 'ok' if u['active'] else 'err' }}">{{ '启用' if u['active'] else '停用' }}</span></td>
+        <td>{{ u['port_count'] }}</td>
+        <td>{{ u['mapping_count'] }}</td>
+        <td class="actions">
+          <form method="post" action="/admin/users/{{ u['id'] }}/reset">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <input type="password" name="password" placeholder="新密码" style="width:150px" required>
+            <button class="btn secondary small" type="submit">重置密码</button>
+          </form>
+          <form method="post" action="/admin/users/{{ u['id'] }}/toggle">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button class="btn secondary small" type="submit">{{ '停用' if u['active'] else '启用' }}</button>
+          </form>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="7" class="muted">还没有用户</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

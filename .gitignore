@@ -1,0 +1,14 @@
+data/
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+.DS_Store
+*.log
+*.pem
+*.key
+*.pfx
+*.crt
+*.sqlite
+app/tests/__pycache__/

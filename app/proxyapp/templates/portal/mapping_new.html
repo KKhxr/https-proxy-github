@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}新建映射 · {{ app_name }}{% endblock %}
+{% block content %}
+{% set mode_labels = {
+  'http-http': 'HTTP 入口 → HTTP 上游',
+  'http-https': 'HTTP 入口 → HTTPS 上游',
+  'https-http': 'HTTPS 入口 → HTTP 上游',
+  'https-https': 'HTTPS 入口 → HTTPS 上游'
+} %}
+<h2>新建映射</h2>
+<div class="card narrow">
+  {% if not ports %}
+    <div class="warnbox">你还没有可用端口。先 <a href="/portal/ports">申请端口</a>，管理员审批后再来。</div>
+  {% endif %}
+  <form method="post" action="/portal/mappings">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <label>端口 <span class="hint">（已分配给你的端口）</span></label>
+    <select name="port" required>
+      <option value="">选择端口…</option>
+      {% for p in ports %}<option value="{{ p['port'] }}">{{ p['port'] }}</option>{% endfor %}
+    </select>
+
+    <label>名称 <span class="hint">（HTTPS 模式下作为证书 SAN，需是域名或 IP）</span></label>
+    <input type="text" name="name" required maxlength="80" placeholder="如：app 或 192.0.2.10">
+
+    <label>模式</label>
+    <select name="mode" required>
+      {% for m in modes %}<option value="{{ m }}">{{ mode_labels.get(m, m) }}</option>{% endfor %}
+    </select>
+    <p class="muted small">
+      第一个协议是浏览器访问这个映射端口时使用的协议，第二个是代理到上游使用的协议。
+      要让浏览器地址栏变成 <span class="mono">https://</span>，请选 <span class="mono">https-*</span>。
+    </p>
+
+    <label>上游地址</label>
+    <input type="text" name="upstream" required placeholder="192.0.2.10:8080（http 或 https）">
+
+    <label>访问域名 <span class="hint">（可选，20080 跳转用）</span></label>
+    <input type="text" name="public_host" placeholder="app.example.lan">
+
+    <label>路径前缀</label>
+    <input type="text" name="public_path" value="/">
+
+    <label>附加域名 / IP <span class="hint">（可选，逗号分隔；名称会自动作为第一个 SAN）</span></label>
+    <input type="text" name="identifiers" placeholder="app.example.lan 或 192.0.2.10">
+
+    <label class="inline" style="font-weight:400">
+      <input type="checkbox" name="upstream_tls_verify"> 校验上游 HTTPS 证书
+    </label>
+
+    <label class="inline" style="font-weight:600">
+      <input type="checkbox" name="access_enabled"> 开启访问令牌验证
+    </label>
+    <label class="inline" style="font-weight:400">
+      <input type="checkbox" name="access_https" checked> 访问令牌页面强制 HTTPS
+    </label>
+    <label>访问令牌 <span class="hint">（开启时必填，8–200 位，不能有空格）</span></label>
+    <input type="text" name="access_token" autocomplete="off" placeholder="留空则不启用">
+
+    <button class="btn mt" type="submit">创建映射</button>
+    <p class="muted small">
+      HTTPS 模式会提交证书申请，管理员批准后签发；续签不需要再审批。
+      IP 证书走 step-ca JWK，域名证书走 ACME。
+    </p>
+  </form>
+</div>
+{% endblock %}

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>登录 · {{ app_name }}</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div class="login-wrap">
+  <div class="login-card">
+    <h1>{% if surface == 'portal' %}用户登录{% else %}管理员登录{% endif %}</h1>
+    <p class="sub">内网 HTTPS 代理</p>
+    {% if error %}<div class="flash err">{{ error }}</div>{% endif %}
+    <form method="post" action="/login">
+      <input type="hidden" name="next" value="{{ next }}">
+      <label>用户名</label>
+      <input type="text" name="username" autocomplete="username" required autofocus>
+      <label>密码</label>
+      <input type="password" name="password" autocomplete="current-password" required>
+      <label class="inline" style="font-weight:400;margin-top:12px">
+        <input type="checkbox" name="remember" value="on"> 记住我（48 小时内免登录）
+      </label>
+      <button class="btn" type="submit">登录</button>
+    </form>
+    {% if surface in ('admin', 'admin-http', 'direct') %}
+    <p class="muted small mt">管理员还需要在下一次步骤中选择 login-proxy.key 完成双因素验证。</p>
+    {% endif %}
+    <p class="muted small mt"><a href="/ca/root.pem">下载根证书</a>（安装到设备信任后不再提示证书不受信）</p>
+  </div>
+</div>
+</body>
+</html>

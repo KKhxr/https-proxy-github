@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>访问验证 · {{ mapping['name'] }}</title>
+  <style>
+    :root { color-scheme: light; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+      padding: 24px; background: #f3f5f9; color: #1f2937;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    .card {
+      width: 100%; max-width: 430px; background: #fff; border: 1px solid #e5e7eb;
+      border-radius: 14px; padding: 26px; box-shadow: 0 12px 30px rgba(15, 23, 42, .08);
+    }
+    h1 { font-size: 19px; margin: 0 0 6px; }
+    .sub { color: #6b7280; font-size: 13px; margin-bottom: 18px; line-height: 1.6; }
+    label { display: block; font-weight: 600; font-size: 13px; margin: 14px 0 6px; }
+    input[type="password"] {
+      width: 100%; padding: 10px 11px; border: 1px solid #d1d5db; border-radius: 8px;
+      font: inherit; background: #fff;
+    }
+    .remember {
+      display: flex; align-items: center; gap: 8px;
+      font-weight: 400; font-size: 13px; color: #374151; margin: 12px 0 4px;
+    }
+    .remember input { width: auto; margin: 0; }
+    .notice {
+      background: #fffbeb; border: 1px solid #fcd34d; color: #92400e;
+      border-radius: 8px; padding: 10px 12px; font-size: 13px; line-height: 1.6;
+      margin-bottom: 14px;
+    }
+    input:focus { outline: 2px solid #bfdbfe; border-color: #2563eb; }
+    button {
+      width: 100%; margin-top: 18px; padding: 10px 14px; border: 1px solid #2563eb;
+      border-radius: 8px; background: #2563eb; color: #fff; font: inherit; font-weight: 600; cursor: pointer;
+    }
+    button:hover { background: #1d4ed8; }
+    .err { margin-top: 12px; color: #b91c1c; font-size: 13px; }
+    .note { margin-top: 16px; color: #9ca3af; font-size: 12px; line-height: 1.6; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>访问验证</h1>
+    <div class="sub">
+      目标：<strong>{{ mapping['name'] }}</strong><br>
+      端口：<span class="mono">{{ mapping['port'] }}</span>
+    </div>
+    {% if notice %}<div class="notice">{{ notice }}</div>{% endif %}
+    {% if error %}<div class="err">{{ error }}</div>{% endif %}
+    <form method="post" action="{{ action }}">
+      <input type="hidden" name="next" value="{{ next }}">
+      <input type="hidden" name="port" value="{{ mapping['port'] }}">
+      <label>访问令牌</label>
+      <input type="password" name="token" autocomplete="off" autofocus required>
+      <label class="remember">
+        <input type="checkbox" name="remember" {{ 'checked' if remember }}>
+        记住我（7 天）
+      </label>
+      <button type="submit">验证并进入</button>
+    </form>
+    <div class="note">
+      令牌由映射所有者设置。勾选“记住我”会保存 7 天 Cookie；不勾选只保留当前浏览器会话，
+      关闭浏览器后再次访问需要重新输入令牌。API 客户端也可以使用
+      <span class="mono">Authorization: Bearer &lt;token&gt;</span> 或
+      <span class="mono">X-Access-Token</span> 请求头。
+    </div>
+  </div>
+</body>
+</html>

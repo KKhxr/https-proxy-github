@@ -1,0 +1,70 @@
+server {
+    listen {{ http_port }} default_server;
+    server_name _;
+    server_tokens off;
+    client_max_body_size 2m;
+
+    location = /healthz {
+        return 200 "ok\n";
+    }
+{% if acme_enabled %}
+    location /.well-known/acme-challenge/ {
+        root {{ data_dir }}/acme;
+        default_type text/plain;
+        try_files $uri =404;
+    }
+{% endif %}
+{% if insecure_admin %}
+    location = /admin {
+        return 302 /admin/;
+    }
+    location ^~ /admin/ {
+        proxy_pass http://{{ app_addr }};
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto http;
+        proxy_set_header X-Forwarded-Port {{ http_port }};
+        proxy_set_header X-Proxy-Surface admin-http;
+        proxy_read_timeout 120s;
+    }
+{% endif %}
+{% for item in default_path_redirects %}
+    location = {{ item.path }} {
+        return 301 https://$host:{{ item.port }}$request_uri;
+    }
+    location ^~ {{ item.path }}/ {
+        return 301 https://$host:{{ item.port }}$request_uri;
+    }
+{% endfor %}
+    location / {
+        return 301 https://$host:{{ portal_port }}$request_uri;
+    }
+}
+{% for host in host_redirects %}
+server {
+    listen {{ http_port }};
+    server_name {{ host.host }};
+    server_tokens off;
+{% for item in host.paths %}
+{% if item.path == '/' %}
+    location / {
+        return 301 https://$host:{{ item.port }}$request_uri;
+    }
+{% else %}
+    location = {{ item.path }} {
+        return 301 https://$host:{{ item.port }}$request_uri;
+    }
+    location ^~ {{ item.path }}/ {
+        return 301 https://$host:{{ item.port }}$request_uri;
+    }
+{% endif %}
+{% endfor %}
+{% if not host.has_root %}
+    location / {
+        return 301 https://$host:{{ portal_port }}$request_uri;
+    }
+{% endif %}
+}
+{% endfor %}

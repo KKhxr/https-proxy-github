@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}概览 · {{ app_name }}{% endblock %}
+{% block content %}
+<h2>概览</h2>
+<div class="grid cols-4 mb">
+  <div class="stat"><div class="num">{{ counts.users }}</div><div class="label">用户</div></div>
+  <div class="stat"><div class="num">{{ counts.mappings }}</div><div class="label">映射</div></div>
+  <div class="stat"><div class="num">{{ counts.certs }}</div><div class="label">证书</div></div>
+  <div class="stat"><div class="num">{{ counts.port_requests + counts.cert_requests + counts.challenges }}</div><div class="label">待处理</div></div>
+</div>
+
+{% if counts.port_requests or counts.cert_requests or counts.challenges %}
+<div class="warnbox">
+  待处理：端口申请 {{ counts.port_requests }}，证书申请 {{ counts.cert_requests }}，手动 DNS 验证 {{ counts.challenges }}。
+  <a href="/admin/ports">去处理端口</a> · <a href="/admin/certs">去处理证书</a>
+</div>
+{% endif %}
+
+<div class="grid cols-2">
+  <div class="card">
+    <h3>证书到期情况</h3>
+    <table class="table">
+      <thead><tr><th>用途</th><th>名称</th><th>剩余</th><th>状态</th></tr></thead>
+      <tbody>
+      {% for c in expiring %}
+        <tr>
+          <td>{{ c['kind'] }}</td>
+          <td>{{ c['common_name'] or '-' }}</td>
+          <td>{{ c['not_after']|days }}</td>
+          <td><span class="badge {{ 'err' if (c['not_after']|days).startswith('-') else ('warn' if c['not_after'] else '') }}">{{ c['status'] }}</span></td>
+        </tr>
+      {% else %}
+        <tr><td colspan="4" class="muted">还没有证书</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="card">
+    <h3>最近操作</h3>
+    <table class="table">
+      <thead><tr><th>时间</th><th>动作</th><th>详情</th></tr></thead>
+      <tbody>
+      {% for a in recent %}
+        <tr>
+          <td class="small">{{ a['ts']|dt }}</td>
+          <td class="small">{{ a['action'] }}</td>
+          <td class="small mono">{{ (a['detail'] or '')[:80] }}</td>
+        </tr>
+      {% else %}
+        <tr><td colspan="3" class="muted">暂无记录</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

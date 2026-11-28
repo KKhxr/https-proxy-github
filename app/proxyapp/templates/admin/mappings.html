@@ -1,0 +1,155 @@
+{% extends "base.html" %}
+{% block title %}映射 · {{ app_name }}{% endblock %}
+{% block content %}
+{% set mode_labels = {
+  'http-http': 'HTTP 入口 → HTTP 上游',
+  'http-https': 'HTTP 入口 → HTTPS 上游',
+  'https-http': 'HTTPS 入口 → HTTP 上游',
+  'https-https': 'HTTPS 入口 → HTTPS 上游'
+} %}
+<h2>映射管理</h2>
+
+{% if pending_cert_count %}
+<div class="warnbox">
+  有 {{ pending_cert_count }} 个待审批的证书申请。可以在下面的映射行直接“批准证书”，
+  或到 <a href="/admin/certs">证书页</a> 处理。
+</div>
+{% endif %}
+
+<div class="card">
+  <h3>新建映射</h3>
+  <form method="post" action="/admin/mappings">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <div class="grid cols-3">
+      <div>
+        <label>用户</label>
+        <select name="user_id" required>
+          <option value="">选择用户…</option>
+          {% for u in users %}<option value="{{ u['id'] }}">{{ u['username'] }}</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label>端口 <span class="hint">（已分配给该用户）</span></label>
+        <select name="port" required>
+          <option value="">选择端口…</option>
+          {% for p in ports %}<option value="{{ p['port'] }}">{{ p['port'] }} · {{ p['username'] }}</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label>名称 <span class="hint">（HTTPS 模式下作为证书 SAN，需是域名或 IP）</span></label>
+        <input type="text" name="name" required placeholder="如：app 或 192.0.2.10">
+      </div>
+      <div>
+        <label>模式</label>
+        <select name="mode" required>
+          {% for m in modes %}<option value="{{ m }}">{{ mode_labels.get(m, m) }}</option>{% endfor %}
+        </select>
+    <p class="muted small">
+      第一个协议是浏览器访问这个映射端口时使用的协议，第二个是代理到上游使用的协议。
+      要让浏览器地址栏变成 <span class="mono">https://</span>，请选 <span class="mono">https-*</span>。
+    </p>
+      </div>
+      <div>
+        <label>上游地址</label>
+        <input type="text" name="upstream" required placeholder="192.0.2.10:8080（http 或 https）">
+      </div>
+      <div>
+        <label>访问域名 <span class="hint">（可选，用于 20080 跳转）</span></label>
+        <input type="text" name="public_host" placeholder="app.example.lan">
+      </div>
+      <div>
+        <label>路径前缀</label>
+        <input type="text" name="public_path" value="/">
+      </div>
+      <div>
+        <label>附加域名 / IP <span class="hint">（可选，逗号分隔；名称会自动作为第一个 SAN）</span></label>
+        <input type="text" name="identifiers" placeholder="app.example.lan 或 192.0.2.10">
+      </div>
+      <div style="display:flex;align-items:flex-end">
+        <label class="inline" style="font-weight:400">
+          <input type="checkbox" name="upstream_tls_verify"> 校验上游 HTTPS 证书
+        </label>
+      </div>
+      <div style="display:flex;align-items:flex-end">
+        <label class="inline" style="font-weight:400">
+          <input type="checkbox" name="access_enabled"> 开启访问令牌验证
+        </label>
+      </div>
+      <div>
+        <label class="inline" style="font-weight:400">
+          <input type="checkbox" name="access_https" checked> 访问令牌页面强制 HTTPS
+        </label>
+      </div>
+      <div>
+        <label>访问令牌 <span class="hint">（开启时必填，8–200 位，不能有空格）</span></label>
+        <input type="text" name="access_token" autocomplete="off" placeholder="留空则不启用">
+      </div>
+    </div>
+    <button class="btn mt" type="submit">创建映射</button>
+    <p class="muted small">HTTPS 模式创建后证书自动提交签发；普通用户创建的映射需要你在“证书”页批准。</p>
+  </form>
+</div>
+
+<div class="card">
+  <h3>全部映射</h3>
+  <table class="table">
+    <thead><tr><th>端口</th><th>用户</th><th>名称</th><th>模式</th><th>上游</th><th>状态</th><th>证书到期</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for m in mappings %}
+      <tr>
+        <td class="mono">{{ m['port'] }}</td>
+        <td>{{ m['username'] }}</td>
+        <td>{{ m['name'] }}</td>
+        <td class="mono">
+          {{ m['mode'] }}
+          <div class="small muted">{{ 'HTTPS 入口' if m['mode'].startswith('https-') else 'HTTP 入口' }} · {{ 'HTTPS 上游' if m['mode'].endswith('-https') else 'HTTP 上游' }}</div>
+        </td>
+        <td class="mono small">{{ m['upstream'] }}</td>
+        <td>
+          <span class="badge {{ 'ok' if m['status'] == 'active' else ('warn' if m['status'] == 'pending_cert' else 'err') }}">{{ m['status'] }}</span>
+          {% if m['access_enabled'] %}<span class="badge info">令牌</span>{% endif %}
+          {% if m['pending_request_id'] %}<div class="small muted">待审批证书：{{ m['pending_identifiers'] }}</div>{% endif %}
+          {% if m['last_error'] %}<div class="small error-text">{{ m['last_error'][:120] }}</div>{% endif %}
+        </td>
+        <td class="small">{{ m['cert_not_after']|days if m['cert_not_after'] else '-' }}</td>
+        <td class="actions">
+          {% if m['pending_request_id'] %}
+          <form method="post" action="/admin/certs/requests/{{ m['pending_request_id'] }}/approve" class="inline-form">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <label class="small">有效期
+              <input type="number" name="days" min="1" max="356" value="7" required style="width:60px">
+              天
+            </label>
+            <label class="inline small">
+              <input type="checkbox" name="auto_renew" checked> 自动续签
+            </label>
+            <button class="btn small" type="submit">批准证书</button>
+          </form>
+          <form method="post" action="/admin/certs/requests/{{ m['pending_request_id'] }}/reject">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button class="btn danger small" type="submit">拒绝</button>
+          </form>
+          {% endif %}
+          <a class="btn secondary small" href="/admin/mappings/{{ m['id'] }}/access">访问验证</a>
+          <form method="post" action="/admin/mappings/{{ m['id'] }}/toggle">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button class="btn secondary small" type="submit">{{ '停用' if m['status'] == 'active' else '启用' }}</button>
+          </form>
+          <form method="post" action="/admin/mappings/{{ m['id'] }}/revoke"
+                onsubmit="return confirm('将删除映射、删除本地证书文件并尝试到 CA 吊销证书，确定？')">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button class="btn danger small" type="submit">吊销</button>
+          </form>
+          <form method="post" action="/admin/mappings/{{ m['id'] }}/delete" onsubmit="return confirm('只删除映射，保留证书记录？')">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button class="btn secondary small" type="submit">删除映射</button>
+          </form>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="8" class="muted">还没有映射</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

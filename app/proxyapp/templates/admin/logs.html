@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}日志 · {{ app_name }}{% endblock %}
+{% block content %}
+<h2>访问日志与统计</h2>
+<form method="get" action="/admin/logs" class="inline mb">
+  <label style="margin:0">时间范围</label>
+  <select name="hours" onchange="this.form.submit()">
+    <option value="1" {{ 'selected' if hours == 1 }}>最近 1 小时</option>
+    <option value="24" {{ 'selected' if hours == 24 }}>最近 24 小时</option>
+    <option value="168" {{ 'selected' if hours == 168 }}>最近 7 天</option>
+    <option value="720" {{ 'selected' if hours == 720 }}>最近 30 天</option>
+  </select>
+</form>
+
+<div class="grid cols-3 mb">
+  <div class="stat"><div class="num">{{ data.total }}</div><div class="label">请求数</div></div>
+  <div class="stat"><div class="num">{{ (data.bytes / 1024 / 1024)|round(1) }} MB</div><div class="label">出站流量</div></div>
+  <div class="stat"><div class="num">{{ data.by_mapping|length }}</div><div class="label">有流量的映射</div></div>
+</div>
+
+<div class="grid cols-2">
+  <div class="card">
+    <h3>状态码</h3>
+    <table class="table">
+      <thead><tr><th>状态</th><th>次数</th></tr></thead>
+      <tbody>
+      {% for row in data.status %}
+        <tr><td>{{ row['status'] }}</td><td>{{ row['n'] }}</td></tr>
+      {% else %}<tr><td colspan="2" class="muted">暂无数据</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="card">
+    <h3>Top 路径</h3>
+    <table class="table">
+      <thead><tr><th>路径</th><th>次数</th></tr></thead>
+      <tbody>
+      {% for row in data.top_paths %}
+        <tr><td class="mono small">{{ row['uri'] }}</td><td>{{ row['n'] }}</td></tr>
+      {% else %}<tr><td colspan="2" class="muted">暂无数据</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<div class="card">
+  <h3>按映射</h3>
+  <table class="table">
+    <thead><tr><th>ID</th><th>名称</th><th>端口</th><th>请求数</th></tr></thead>
+    <tbody>
+    {% for row in data.by_mapping %}
+      <tr><td>{{ row['id'] }}</td><td>{{ row['name'] }}</td><td class="mono">{{ row['port'] }}</td><td>{{ row['n'] }}</td></tr>
+    {% else %}<tr><td colspan="4" class="muted">暂无数据</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div class="card">
+  <h3>最近 100 条</h3>
+  <table class="table">
+    <thead><tr><th>时间</th><th>端口</th><th>来源 IP</th><th>方法</th><th>URI</th><th>状态</th><th>字节</th></tr></thead>
+    <tbody>
+    {% for row in data.recent %}
+      <tr>
+        <td class="small">{{ row['ts']|ts }}</td>
+        <td class="mono">{{ row['port'] }}</td>
+        <td class="mono small">{{ row['remote'] }}</td>
+        <td>{{ row['method'] }}</td>
+        <td class="mono small">{{ row['uri'][:80] }}</td>
+        <td>{{ row['status'] }}</td>
+        <td>{{ row['bytes'] }}</td>
+      </tr>
+    {% else %}<tr><td colspan="7" class="muted">暂无数据</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}生成登录密钥 · {{ app_name }}{% endblock %}
+{% block content %}
+<h2>生成 login-proxy.key</h2>
+<div class="card narrow">
+  <p>
+    正在为 <strong>{{ username }}</strong> 生成新的 ECDSA P-256 密钥对。
+    生成后浏览器会下载 <code>login-proxy.key</code>，服务器只保存公钥。
+  </p>
+  {% if error %}<div class="flash err">{{ error }}</div>{% endif %}
+  <form id="enroll-form">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <input type="hidden" name="public_key_pem" id="public-key">
+    <button class="btn" type="submit" id="enroll-btn">生成并下载 login-proxy.key</button>
+    <div id="msg" class="error-text"></div>
+  </form>
+  <p class="muted small mt">
+    下载后请立即妥善保存。丢失后只能在 NAS 上用 <code>docker exec</code> 执行重置命令。
+  </p>
+</div>
+<script src="/static/app.js"></script>
+<script>
+(function () {
+  const form = document.getElementById('enroll-form');
+  const btn = document.getElementById('enroll-btn');
+  const msg = document.getElementById('msg');
+  form.addEventListener('submit', async function (e) {
+    e.preventDefault();
+    msg.textContent = '';
+    btn.disabled = true;
+    try {
+      const kp = await window.ProxyKeys.generateKeyPair();
+      document.getElementById('public-key').value = kp.publicPem;
+      const fd = new FormData(form);
+      const resp = await fetch('/admin/security/key', { method: 'POST', body: fd });
+      if (!resp.ok) {
+        const text = await resp.text();
+        msg.textContent = '保存失败（HTTP ' + resp.status + '）：' + text.slice(0, 200);
+        btn.disabled = false;
+        return;
+      }
+      window.ProxyKeys.downloadText('login-proxy.key', kp.privatePem);
+      msg.className = 'success-text';
+      msg.textContent = '已生成，正在跳转…';
+      setTimeout(function () { window.location.href = '/admin'; }, 800);
+    } catch (err) {
+      msg.textContent = '生成失败：' + err.message;
+      btn.disabled = false;
+    }
+  });
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>密钥验证 · {{ app_name }}</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div class="login-wrap">
+  <div class="login-card">
+    <h1>选择 login-proxy.key</h1>
+    <p class="sub">密码已通过，请选择初始化时下载的私钥文件完成第二因素验证。</p>
+    {% if error %}<div class="flash err">{{ error }}</div>{% endif %}
+    <form id="key-form" method="post" action="/login/key">
+      <input type="hidden" name="pending_id" value="{{ pending_id }}">
+      <input type="hidden" name="next" value="{{ next }}">
+      <input type="hidden" name="signature" id="signature">
+      <label>私钥文件</label>
+      <input type="file" id="key-file" accept=".key,.pem" required>
+      <button class="btn" type="submit" id="key-btn">验证并登录</button>
+      <div id="msg" class="error-text"></div>
+    </form>
+    <p class="muted small mt">文件不会上传；浏览器只在本地用它签名一段随机数。</p>
+  </div>
+</div>
+<script src="/static/app.js"></script>
+<script>
+(function () {
+  const form = document.getElementById('key-form');
+  const fileInput = document.getElementById('key-file');
+  const msg = document.getElementById('msg');
+  form.addEventListener('submit', async function (e) {
+    e.preventDefault();
+    msg.textContent = '';
+    const file = fileInput.files && fileInput.files[0];
+    if (!file) { msg.textContent = '请选择 login-proxy.key'; return; }
+    try {
+      const text = await file.text();
+      const signature = await window.ProxyKeys.signWithKey(text, {{ nonce|tojson }});
+      document.getElementById('signature').value = signature;
+      form.submit();
+    } catch (err) {
+      msg.textContent = '签名失败：' + err.message + '（请确认文件是 login-proxy.key）';
+    }
+  });
+})();
+</script>
+</body>
+</html>

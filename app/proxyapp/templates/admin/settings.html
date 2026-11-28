@@ -1,0 +1,226 @@
+{% extends "base.html" %}
+{% block title %}设置 · {{ app_name }}{% endblock %}
+{% block content %}
+<h2>设置</h2>
+
+<form method="post" action="/admin/settings">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+
+  <div class="card">
+    <h3>ACME（step-ca）</h3>
+    <div class="grid cols-2">
+      <div>
+        <label>ACME 目录 URL</label>
+        <input type="text" name="acme_directory" value="{{ s.get('acme_directory', 'https://127.0.0.1:9000/acme/acme/directory') }}">
+      </div>
+      <div>
+        <label>联系邮箱 <span class="hint">（可选）</span></label>
+        <input type="text" name="acme_email" value="{{ s.get('acme_email', '') }}">
+      </div>
+      <div>
+        <label>验证方式</label>
+        <select name="acme_challenge">
+          <option value="dns-01" {{ 'selected' if s.get('acme_challenge', 'dns-01') == 'dns-01' }}>DNS-01（推荐）</option>
+          <option value="http-01" {{ 'selected' if s.get('acme_challenge') == 'http-01' }}>HTTP-01（需要 80 端口）</option>
+        </select>
+      </div>
+      <div>
+        <label>续签窗口（天）<span class="hint">（1–365，默认 7）</span></label>
+        <input type="number" name="renew_days" min="1" max="365" value="{{ s.get('renew_days', '7') }}">
+      </div>
+      <div>
+        <label>EAB Key ID <span class="hint">（step-ca 要求时填）</span></label>
+        <input type="text" name="acme_eab_kid" value="{{ s.get('acme_eab_kid', '') }}">
+      </div>
+      <div>
+        <label>EAB HMAC <span class="hint">（base64url）</span></label>
+        <input type="text" name="acme_eab_hmac" value="{{ s.get('acme_eab_hmac', '') }}">
+      </div>
+    </div>
+    <div class="mb">
+      <button class="btn secondary small" type="submit" formaction="/admin/settings/fetch-root" formmethod="post">从 step-ca 获取根证书</button>
+      <span class="muted small">按已保存的 CA URL 拉取 /roots.pem，填入下面两个 PEM 字段（先保存 CA URL）</span>
+    </div>
+    <label>ACME 根证书 PEM <span class="hint">（用于校验 step-ca 的 HTTPS 证书）</span></label>
+    <textarea name="acme_root_pem" rows="5">{{ s.get('acme_root_pem', '') }}</textarea>
+    <label class="inline" style="font-weight:400">
+      <input type="checkbox" name="acme_skip_verify" {{ 'checked' if s.get('acme_skip_verify') == '1' }}> 跳过 ACME 服务器 TLS 校验（仅调试）
+    </label>
+    <label class="inline" style="font-weight:400">
+      <input type="checkbox" name="acme_http01_enabled" {{ 'checked' if s.get('acme_http01_enabled') == '1' }}> 启用 HTTP-01（80 被占用时无效）
+    </label>
+    <p class="muted small">
+      这台机器的 80 端口被飞牛 Web 占用，HTTP-01 实际不可用；DNS-01 是主路径。
+      step-ca 在 9000 时，ACME 目录通常是 <code>https://192.0.2.10:9000/acme/acme/directory</code>。
+    </p>
+  </div>
+
+  <div class="card">
+    <h3>DNS-01</h3>
+    <div class="grid cols-2">
+      <div>
+        <label>模式</label>
+        <select name="dns_mode">
+          <option value="provider" {{ 'selected' if s.get('dns_mode', 'provider') == 'provider' }}>服务商 API 自动写入</option>
+          <option value="manual" {{ 'selected' if s.get('dns_mode') == 'manual' }}>手动添加 TXT</option>
+        </select>
+      </div>
+      <div>
+        <label>当前服务商</label>
+        <select name="dns_provider_id">
+          <option value="">未选择</option>
+          {% for p in providers %}
+          <option value="{{ p['id'] }}" {{ 'selected' if s.get('dns_provider_id') == (p['id']|string) }}>{{ p['name'] }}（{{ p['type'] }}）</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+    <label>DNS 解析器 <span class="hint">（逗号分隔，用于等待 TXT 生效；留空用 223.5.5.5, 1.1.1.1）</span></label>
+    <input type="text" name="dns_resolvers" value="{{ s.get('dns_resolvers', '') }}">
+  </div>
+
+  <div class="card">
+    <h3>step-ca（IP SAN / 门户证书）</h3>
+    <div class="mb">
+      <a class="btn secondary small" href="/admin/settings/test-step">测试 step-ca 连接</a>
+      <span class="muted small">使用已保存的设置；修改后请先点“保存设置”</span>
+    </div>
+    <div class="grid cols-2">
+      <div>
+        <label>CA URL</label>
+        <input type="text" name="step_ca_url" value="{{ s.get('step_ca_url', 'https://127.0.0.1:9000') }}">
+      </div>
+      <div>
+        <label>JWK Provisioner 名称</label>
+        <input type="text" name="step_provisioner" value="{{ s.get('step_provisioner', '') }}">
+      </div>
+      <div>
+        <label>证书有效期（天）</label>
+        <input type="number" name="step_cert_days" min="1" max="356" value="{{ s.get('step_cert_days', '356') }}">
+      </div>
+    </div>
+    <label>CA 根证书 PEM</label>
+    <textarea name="step_root_pem" rows="5">{{ s.get('step_root_pem', '') }}</textarea>
+    <label>Provisioner 密码 <span class="hint">（留空保持不变）</span></label>
+    <input type="password" name="step_provisioner_password" autocomplete="off" placeholder="留空保持不变">
+    <p class="muted small">
+      镜像内需要 <code>step</code> CLI。step-ca 的 <code>/1.0/provisioners</code> 会返回 JWK provisioner 的
+      encryptedKey，CLI 会自动拉取并用这里的密码解密；不需要再粘贴私钥 JSON。
+    </p>
+  </div>
+
+  <div class="card">
+    <h3>用户门户</h3>
+    <div class="grid cols-2">
+      <div>
+        <label>证书模式</label>
+        <select name="portal_cert_mode">
+          <option value="step" {{ 'selected' if s.get('portal_cert_mode', 'step') == 'step' }}>step-ca JWK（IP SAN）</option>
+          <option value="acme" {{ 'selected' if s.get('portal_cert_mode') == 'acme' }}>ACME（需要域名）</option>
+          <option value="upload" {{ 'selected' if s.get('portal_cert_mode') == 'upload' }}>手动上传</option>
+        </select>
+      </div>
+      <div>
+        <label>门户访问名 / IP</label>
+        <input type="text" name="portal_common_name" value="{{ s.get('portal_common_name', '127.0.0.1') }}">
+      </div>
+    </div>
+    <label>额外 SAN <span class="hint">（逗号分隔，可选）</span></label>
+    <input type="text" name="portal_sans" value="{{ s.get('portal_sans', '') }}">
+  </div>
+
+  <div class="card">
+    <h3>管理口证书</h3>
+    <div class="grid cols-2">
+      <div>
+        <label>签发名称 / IP</label>
+        <input type="text" name="admin_common_name" value="{{ s.get('admin_common_name', '127.0.0.1') }}">
+      </div>
+      <div>
+        <label>额外 SAN <span class="hint">（逗号分隔，可选）</span></label>
+        <input type="text" name="admin_sans" value="{{ s.get('admin_sans', '') }}">
+      </div>
+    </div>
+    <p class="muted small">
+      在“证书”页管理口卡片点“续签”，会用 step-ca 为这里的名称/IP 签发管理口证书；
+      也可以继续在下方手动上传证书。
+    </p>
+  </div>
+
+  <div class="card">
+    <h3>高级设置</h3>
+    <label>远程管理 IP <span class="hint">（隧道软件使用，仅支持 IP）</span></label>
+    <input type="text" name="remote_admin_ip" value="{{ s.get('remote_admin_ip', '') }}" placeholder="例如 203.0.113.10">
+    <p class="muted small">
+      这个 IP 会同时加入<strong>管理口证书</strong>和<strong>用户门户证书</strong>的 SAN；
+      留空不添加。只对 step-ca 签发生效，ACME 不支持 IP SAN。
+      修改后需要到“证书”页点管理口/门户的“续签”才会写进新证书。
+    </p>
+  </div>
+
+  <div class="card">
+    <h3>访问控制</h3>
+    <label>管理口允许的网段 <span class="hint">（每行一个 CIDR；留空不限制，仅建议内网）</span></label>
+    <textarea name="admin_allowed_cidrs" rows="3" placeholder="10.0.0.0/8">{{ s.get('admin_allowed_cidrs', '') }}</textarea>
+    <label class="inline" style="font-weight:400;margin-top:14px">
+      <input type="checkbox" name="insecure_http_admin" {{ 'checked' if s.get('insecure_http_admin') == '1' }}>
+      启用 HTTP 管理接口（不安全，20080/admin）
+    </label>
+    <p class="muted small">默认只允许 HTTPS 管理。开启后管理登录会走明文 HTTP，仅限调试。</p>
+  </div>
+
+  <button class="btn" type="submit">保存设置</button>
+</form>
+
+<hr class="hr">
+
+<div class="card">
+  <h3>DNS 服务商</h3>
+  <table class="table">
+    <thead><tr><th>名称</th><th>类型</th><th>状态</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for p in providers %}
+      <tr>
+        <td>{{ p['name'] }}</td>
+        <td>{{ p['type'] }}</td>
+        <td><span class="badge {{ 'ok' if p['active'] else 'err' }}">{{ '启用' if p['active'] else '停用' }}</span></td>
+        <td class="actions">
+          <form method="post" action="/admin/settings/dns/{{ p['id'] }}/delete" onsubmit="return confirm('删除这个 DNS 服务商配置？')">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button class="btn danger small" type="submit">删除</button>
+          </form>
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="4" class="muted">还没有配置</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+
+  <h3 class="mt">添加 DNS 服务商</h3>
+  <form method="post" action="/admin/settings/dns">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <div class="grid cols-2">
+      <div><label>名称</label><input type="text" name="name" required></div>
+      <div>
+        <label>类型</label>
+        <select name="type" required>
+          <option value="aliyun">阿里云 DNS</option>
+          <option value="tencent">腾讯云 DNSPod</option>
+          <option value="cloudflare">Cloudflare</option>
+          <option value="rfc2136">RFC2136</option>
+        </select>
+      </div>
+    </div>
+    <label>配置 JSON</label>
+    <textarea name="config" rows="5" required placeholder='{"access_key_id":"...","access_key_secret":"..."}'></textarea>
+    <p class="muted small">
+      阿里云：<code>access_key_id</code>、<code>access_key_secret</code>；
+      腾讯云：<code>secret_id</code>、<code>secret_key</code>；
+      Cloudflare：<code>api_token</code>；
+      RFC2136：<code>server</code>、<code>zone</code>、<code>key_name</code>、<code>key_secret</code>（可选 <code>port</code>）。
+    </p>
+    <button class="btn mt" type="submit">添加</button>
+  </form>
+</div>
+{% endblock %}

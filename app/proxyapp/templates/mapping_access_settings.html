@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}访问验证 · {{ mapping['name'] }}{% endblock %}
+{% block content %}
+<h2>访问验证</h2>
+<p class="muted">
+  映射：<strong>{{ mapping['name'] }}</strong> · 端口 <span class="mono">{{ mapping['port'] }}</span>
+</p>
+<p><a href="{{ back }}">← 返回</a></p>
+
+{% if error %}<div class="flash err">{{ error }}</div>{% endif %}
+
+<div class="card narrow">
+  <form method="post" action="{{ action }}">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <label class="inline" style="font-weight:600">
+      <input type="checkbox" name="enabled" {{ 'checked' if mapping['access_enabled'] }}>
+      开启访问令牌验证
+    </label>
+    <p class="muted small">
+      {% if mapping['mode'].startswith('https-') %}
+      当前映射本身是 HTTPS，令牌页天然走 HTTPS。
+      {% elif mapping['token_page_https'] %}
+      令牌页会跳到 <span class="mono">https://主机:20443/access</span> 输入。
+      {% else %}
+      令牌页在当前 HTTP 映射端口显示（映射编辑页未勾选“访问令牌页面强制 HTTPS”）。
+      {% endif %}
+      验证通过后浏览器记住 7 天，再进入映射。API 可用 <span class="mono">Authorization: Bearer</span> 或
+      <span class="mono">X-Access-Token</span>。
+    </p>
+
+    <label>设置 / 更换访问令牌</label>
+    <input type="text" name="token" autocomplete="off" placeholder="{{ '留空则保留当前令牌' if has_token else '首次开启必须设置，8–200 位且不能有空格' }}">
+    {% if has_token %}
+      <p class="small"><span class="badge ok">已设置令牌</span> 只保存 HMAC-SHA-256 哈希，页面不会显示原令牌。</p>
+    {% else %}
+      <p class="small muted">还没有设置令牌。</p>
+    {% endif %}
+
+    <button class="btn mt" type="submit">保存</button>
+  </form>
+</div>
+{% endblock %}

@@ -1,0 +1,229 @@
+{% extends "base.html" %}
+{% block title %}证书 · {{ app_name }}{% endblock %}
+{% macro ring_card(title, r, kind, step_ready=False) %}
+<div class="card cert-ring-card">
+  <div class="inline" style="justify-content:space-between">
+    <h3 style="margin:0">{{ title }}</h3>
+    {% if r %}
+      {% if r.is_bootstrap %}
+        <span class="badge warn">引导自签</span>
+      {% else %}
+        <span class="badge {{ 'err' if r.percent <= 0 else ('warn' if r.percent < 25 else 'ok') }}">{{ r.source or '已签发' }}</span>
+      {% endif %}
+    {% endif %}
+  </div>
+  {% if r %}
+  <div class="ring-wrap">
+    <svg class="ring" viewBox="0 0 160 160" role="img" aria-label="{{ title }} {{ r.remaining_text }}">
+      <defs>
+        <linearGradient id="ring-grad-{{ r.key }}" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="{{ r.c1 }}"></stop>
+          <stop offset="100%" stop-color="{{ r.c2 }}"></stop>
+        </linearGradient>
+      </defs>
+      <circle class="ring-track" cx="80" cy="80" r="64"></circle>
+      <circle class="ring-value" cx="80" cy="80" r="64"
+              stroke="url(#ring-grad-{{ r.key }})"
+              stroke-dasharray="{{ r.dash }} {{ r.circumference }}"
+              transform="rotate(-90 80 80)"></circle>
+      <text class="ring-num" x="80" y="77" text-anchor="middle">{{ r.value }}</text>
+      <text class="ring-unit" x="80" y="98" text-anchor="middle">{{ r.unit }}</text>
+    </svg>
+  </div>
+  <div class="ring-caption">{% if r.remaining_text == '已过期' %}已过期{% else %}剩余 {{ r.remaining_text }}{% endif %}</div>
+  <div class="ring-actions">
+    {% if kind == 'portal' %}
+    <form method="post" action="/admin/certs/portal-issue">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <button class="btn small" type="submit">续签</button>
+    </form>
+    {% else %}
+    <form method="post" action="/admin/certs/admin-issue">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <button class="btn small" type="submit" {{ 'disabled' if not step_ready }}
+              title="{{ '先完成 step-ca 配置' if not step_ready else '用 step-ca 重新签发管理口证书' }}">续签</button>
+    </form>
+    <a class="btn secondary small" href="#cert-upload">上传</a>
+    {% endif %}
+  </div>
+  <div class="muted small">到期 {{ r.not_after|dt }}</div>
+  <div class="muted small mono">{{ r.common_name }}</div>
+  {% else %}
+  <p class="muted mt">还没有可显示的证书，当前使用引导自签证书。</p>
+  {% endif %}
+</div>
+{% endmacro %}
+{% block content %}
+<h2>证书</h2>
+
+<div class="inline mb">
+  <a class="btn secondary small" href="/ca/root.pem">下载根证书</a>
+  <span class="muted small">把根证书装到设备/浏览器信任后，证书链才是完整可信的</span>
+</div>
+
+<div class="grid cols-2">
+  {{ ring_card('用户门户证书', portal_ring, 'portal') }}
+  {{ ring_card('管理口证书', admin_ring, 'admin', step_ready) }}
+</div>
+
+{% if not requests %}
+<div class="card">
+  <h3>证书申请</h3>
+  <p class="muted">当前没有待审批的证书申请。普通用户把映射改成 HTTPS 模式后，这里会出现“批准”按钮。</p>
+</div>
+{% endif %}
+
+{% if requests %}
+<div class="card">
+  <h3>证书申请</h3>
+  <p class="muted small">批准时可设置有效期（默认 7 天，最长 356 天）和是否自动续签。ACME 证书的实际有效期由 CA 决定。</p>
+  <table class="table">
+    <thead><tr><th>用户</th><th>端口</th><th>标识符</th><th>来源</th><th>状态</th><th>时间</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for r in requests %}
+      <tr>
+        <td>{{ r['username'] }}</td>
+        <td class="mono">{{ r['port'] or '-' }}</td>
+        <td class="mono small">{{ r['identifiers'] }}</td>
+        <td>{{ r['source'] }}</td>
+        <td><span class="badge {{ 'ok' if r['status'] == 'issued' else ('warn' if r['status'] == 'pending' else 'err') }}">{{ r['status'] }}</span>
+          {% if r['last_error'] %}<div class="small error-text">{{ r['last_error'][:120] }}</div>{% endif %}
+        </td>
+        <td class="small">{{ r['created_at']|dt }}</td>
+        <td class="actions">
+          {% if r['status'] in ('pending', 'failed') %}
+          <form method="post" action="/admin/certs/requests/{{ r['id'] }}/approve" class="inline-form">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <label class="small">有效期
+              <input type="number" name="days" min="1" max="356" value="{{ r['days'] or 7 }}" required style="width:64px">
+              天
+            </label>
+            <label class="inline small">
+              <input type="checkbox" name="auto_renew" {{ 'checked' if r['auto_renew'] }}> 自动续签
+            </label>
+            <button class="btn small" type="submit">{{ '重试' if r['status'] == 'failed' else '批准' }}</button>
+          </form>
+          <form method="post" action="/admin/certs/requests/{{ r['id'] }}/reject">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button class="btn danger small" type="submit">拒绝</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+{% if challenges %}
+<div class="card">
+  <h3>手动 DNS 验证</h3>
+  <p class="muted small">在 DNS 服务商添加 TXT 记录后点“已添加，继续验证”。验证任务最多等待 30 分钟。</p>
+  <table class="table">
+    <thead><tr><th>域名</th><th>TXT 名称</th><th>TXT 值</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for c in challenges %}
+      <tr>
+        <td>{{ c['domain'] }}</td>
+        <td class="mono">{{ c['txt_name'] }}</td>
+        <td class="mono">{{ c['txt_value'] }}</td>
+        <td class="actions">
+          <form method="post" action="/admin/challenges/{{ c['id'] }}/confirm">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button class="btn small" type="submit">已添加，继续验证</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+<div class="card">
+  <h3>证书列表</h3>
+  <table class="table">
+    <thead><tr><th>用途</th><th>归属</th><th>名称</th><th>来源</th><th>有效期</th><th>自动续签</th><th>剩余</th><th>状态</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for c in certs %}
+      <tr>
+        <td>{{ c['kind'] }}{% if c['mapping_id'] %} · 映射 {{ c['port'] }}{% endif %}</td>
+        <td>{{ c['username'] or '-' }}</td>
+        <td>{{ c['common_name'] or '-' }}<div class="small muted mono">{{ c['sans'] }}</div></td>
+        <td>{{ c['source'] }}</td>
+        <td class="small">{{ c['days'] or '-' }} 天</td>
+        <td class="small">{{ '是' if c['auto_renew'] else '否' }}</td>
+        <td>{{ (c['not_after']|days) if c['not_after'] else '-' }}</td>
+        <td>
+          <span class="badge {{ 'ok' if c['status'] == 'active' else 'err' }}">{{ c['status'] }}</span>
+          {% if c['last_error'] %}<div class="small error-text">{{ c['last_error'][:100] }}</div>{% endif %}
+        </td>
+        <td class="actions">
+          <a class="btn secondary small" href="/admin/certs/{{ c['id'] }}/history">历史 ({{ c['history_count'] }})</a>
+          {% if c['source'] in ('acme', 'step') and c['status'] == 'active' %}
+          <form method="post" action="/admin/certs/{{ c['id'] }}/renew">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button class="btn secondary small" type="submit">续签</button>
+          </form>
+          {% endif %}
+          {% if c['mapping_id'] %}
+          <form method="post" action="/admin/mappings/{{ c['mapping_id'] }}/revoke"
+                onsubmit="return confirm('将删除该映射并吊销/删除证书，确定？')">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button class="btn danger small" type="submit">吊销</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="9" class="muted">还没有证书</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div class="grid cols-2">
+  <div class="card" id="cert-upload" style="scroll-margin-top:76px">
+    <h3>上传管理口 / 门户证书</h3>
+    <form method="post" action="/admin/certs/upload" enctype="multipart/form-data">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <label>用途</label>
+      <select name="kind">
+        <option value="admin">管理口 20943</option>
+        <option value="portal">用户门户 20443</option>
+      </select>
+      <label>证书文件（crt/pem）</label>
+      <input type="file" name="cert_file" accept=".pem,.crt,.cer">
+      <label>私钥文件（key）</label>
+      <input type="file" name="key_file" accept=".pem,.key">
+      <label>或者：合并 PEM</label>
+      <input type="file" name="bundle_file" accept=".pem">
+      <label>或者：PFX/P12</label>
+      <input type="file" name="pfx_file" accept=".pfx,.p12">
+      <label>PFX 密码</label>
+      <input type="password" name="pfx_password" autocomplete="off">
+      <button class="btn mt" type="submit">上传并安装</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h3>用户门户证书</h3>
+    {% if portal_cert %}
+      <dl class="kv">
+        <dt>名称</dt><dd>{{ portal_cert['common_name'] or '-' }}</dd>
+        <dt>来源</dt><dd>{{ portal_cert['source'] }}</dd>
+        <dt>剩余</dt><dd>{{ portal_cert['not_after']|days }}</dd>
+        <dt>状态</dt><dd>{{ portal_cert['status'] }}</dd>
+      </dl>
+    {% else %}
+      <p class="muted">门户当前使用自签引导证书。</p>
+    {% endif %}
+    <form method="post" action="/admin/certs/portal-issue" class="mt">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <button class="btn" type="submit">按设置签发门户证书</button>
+    </form>
+    <p class="muted small">门户是 IP 访问时走 step-ca JWK（IP SAN）；有域名时可把门户证书模式改成 ACME。</p>
+  </div>
+</div>
+{% endblock %}

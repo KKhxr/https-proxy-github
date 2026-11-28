@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>初始化 · {{ app_name }}</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<div class="login-wrap">
+  <div class="login-card" style="max-width:640px">
+    <h1>初始化内网 HTTPS 代理</h1>
+    <p class="sub">
+      设置超级管理员。完成后会生成并下载 <code>login-proxy.key</code>，
+      以后登录必须同时提供密码和这个文件。
+    </p>
+
+    <form id="setup-form" enctype="multipart/form-data">
+      {% if setup_token_required %}
+      <label>初始化口令 <span class="hint">（来自 .env 的 SETUP_TOKEN）</span></label>
+      <input type="password" name="setup_token" autocomplete="off" required>
+      {% endif %}
+
+      <label>超级管理员用户名</label>
+      <input type="text" name="username" autocomplete="username" required pattern="[A-Za-z0-9_.-]{3,32}">
+
+      <label>密码 <span class="hint">（至少 10 位，含大小写和数字）</span></label>
+      <input type="password" name="password" autocomplete="new-password" required>
+
+      <label>确认密码</label>
+      <input type="password" name="confirm" autocomplete="new-password" required>
+
+      <hr class="hr">
+      <p class="muted small">
+        可选：现在就上传管理口 HTTPS 证书。支持「证书 + 私钥」两个文件，或一个包含两者的 PEM。
+        跳过则先用自签证书，登录后可在“证书”页替换。
+      </p>
+      <label>证书文件（crt/pem）</label>
+      <input type="file" name="admin_cert" accept=".pem,.crt,.cer">
+      <label>私钥文件（key）</label>
+      <input type="file" name="admin_key" accept=".pem,.key">
+      <label>或者：合并 PEM（证书 + 私钥）</label>
+      <input type="file" name="admin_pem" accept=".pem">
+
+      <button class="btn" type="submit" id="submit-btn">完成初始化并下载密钥</button>
+      <div id="msg" class="error-text"></div>
+      <p class="muted small mt">
+        初始化期间会使用自签证书，浏览器提示不安全是正常的；完成后管理口会切换到你的证书（如果上传了）。
+      </p>
+    </form>
+  </div>
+</div>
+<script src="/static/app.js"></script>
+<script>
+(function () {
+  const form = document.getElementById('setup-form');
+  const msg = document.getElementById('msg');
+  const btn = document.getElementById('submit-btn');
+  form.addEventListener('submit', async function (e) {
+    e.preventDefault();
+    msg.className = 'error-text';
+    msg.textContent = '';
+    btn.disabled = true;
+    btn.textContent = '正在生成密钥…';
+    try {
+      const kp = await window.ProxyKeys.generateKeyPair();
+      const fd = new FormData(form);
+      fd.set('public_key_pem', kp.publicPem);
+      const resp = await fetch('/setup', { method: 'POST', body: fd });
+      const data = await resp.json().catch(function () { return { ok: false, error: '服务器返回异常' }; });
+      if (!resp.ok || !data.ok) {
+        msg.textContent = data.error || ('初始化失败（HTTP ' + resp.status + '）');
+        btn.disabled = false;
+        btn.textContent = '完成初始化并下载密钥';
+        return;
+      }
+      window.ProxyKeys.downloadText('login-proxy.key', kp.privatePem);
+      msg.className = 'success-text';
+      msg.textContent = '初始化完成，正在跳转… 请确认 login-proxy.key 已下载并妥善保存。';
+      setTimeout(function () { window.location.href = data.redirect || '/admin'; }, 900);
+    } catch (err) {
+      msg.textContent = '初始化失败：' + err.message;
+      btn.disabled = false;
+      btn.textContent = '完成初始化并下载密钥';
+    }
+  });
+})();
+</script>
+</body>
+</html>

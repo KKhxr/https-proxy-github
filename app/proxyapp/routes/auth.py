@@ -13,7 +13,7 @@ router = APIRouter()
 
 def _safe_next(value: str | None) -> str:
     value = (value or "").strip()
-    if value.startswith("/") and not value.startswith("//"):
+    if value.startswith("/") and not value.startswith("//") and "\\" not in value:
         return value
     return "/"
 
@@ -28,10 +28,10 @@ def _home(user, surface: str = "direct") -> str:
     return "/portal"
 
 
-def _set_session(response, sid: str, remember: bool, request: Request) -> None:
+def _set_session(response, sid: str, persist_seconds: int, request: Request) -> None:
     response.set_cookie(
         value=security.sign_session_id(sid),
-        **security.session_cookie_kwargs(remember, _secure(request)),
+        **security.session_cookie_kwargs(persist_seconds, _secure(request)),
     )
 
 
@@ -42,7 +42,7 @@ def login_page(request: Request, next: str = "/"):
     user = getattr(request.state, "user", None)
     if user:
         return RedirectResponse(_safe_next(next) if next != "/" else _home(user, request.state.surface), status_code=303)
-    return render(request, "login.html", error=None, next=_safe_next(next))
+    return render(request, "login.html", error=None, next=_safe_next(next), persist=0)
 
 
 @router.post("/login")
@@ -50,10 +50,11 @@ def login_submit(
     request: Request,
     username: str = Form(...),
     password: str = Form(...),
-    remember: str = Form(""),
+    persist: str = Form("0"),
     next: str = Form("/"),
 ):
     ip = getattr(request.state, "client_ip", "")
+    persist_seconds = security.parse_persist(persist)
     key = f"{ip}|{username.strip().lower()}"
     if security.login_limiter.too_many(key):
         return render(
@@ -61,24 +62,42 @@ def login_submit(
             "login.html",
             error="尝试次数过多，请 10 分钟后再试",
             next=_safe_next(next),
+            persist=persist_seconds,
         )
 
     user = security.authenticate(username, password)
     if not user:
         security.login_limiter.record_failure(key)
         db.audit(None, "auth.login_failed", username, ip)
-        return render(request, "login.html", error="用户名或密码错误", next=_safe_next(next))
+        return render(
+            request,
+            "login.html",
+            error="用户名或密码错误",
+            next=_safe_next(next),
+            persist=persist_seconds,
+        )
 
     if request.state.surface in {"admin", "admin-http", "direct"} and user["role"] != "admin":
-        return render(request, "login.html", error="请从用户门户登录", next=_safe_next(next))
+        return render(
+            request,
+            "login.html",
+            error="请从用户门户登录",
+            next=_safe_next(next),
+            persist=persist_seconds,
+        )
     if request.state.surface == "portal" and user["role"] not in {"user", "admin"}:
-        return render(request, "login.html", error="账号不可用", next=_safe_next(next))
+        return render(
+            request,
+            "login.html",
+            error="账号不可用",
+            next=_safe_next(next),
+            persist=persist_seconds,
+        )
 
     security.login_limiter.reset(key)
-    remember_flag = remember in {"on", "1", "true", "yes"}
 
     if user["key_public_pem"]:
-        pending_id, nonce = security.create_pending_login(user["id"], remember_flag, ip)
+        pending_id, nonce = security.create_pending_login(user["id"], persist_seconds, ip)
         return render(
             request,
             "login_key.html",
@@ -89,14 +108,14 @@ def login_submit(
         )
 
     sid, _ = security.create_session(
-        user["id"], remember_flag, ip, request.headers.get("user-agent")
+        user["id"], persist_seconds, ip, request.headers.get("user-agent")
     )
-    db.audit(user["id"], "auth.login", f"remember={remember_flag}", ip)
+    db.audit(user["id"], "auth.login", f"persist={persist_seconds}", ip)
     target = _safe_next(next) if next not in {"", "/"} else _home(user, request.state.surface)
     if user["must_change_password"]:
         target = "/portal/password" if user["role"] == "user" else "/admin/security"
     response = RedirectResponse(target, status_code=303)
-    _set_session(response, sid, remember_flag, request)
+    _set_session(response, sid, persist_seconds, request)
     return response
 
 
@@ -114,10 +133,11 @@ def login_key_submit(
             "login.html",
             error="登录会话已过期，请重新输入密码",
             next=_safe_next(next),
+            persist=0,
         )
     user = security.get_user(int(pending["user_id"]))
     if not user or not user["key_public_pem"]:
-        return render(request, "login.html", error="账号状态异常", next=_safe_next(next))
+        return render(request, "login.html", error="账号状态异常", next=_safe_next(next), persist=0)
     if not security.verify_login_signature(user["key_public_pem"], pending["nonce"], signature):
         security.bump_pending_attempt(pending_id)
         return render(
@@ -129,16 +149,17 @@ def login_key_submit(
             error="密钥签名验证失败，请确认选择的是 login-proxy.key",
         )
     security.drop_pending_login(pending_id)
+    persist_seconds = security.parse_persist(pending["persist_seconds"] or 0)
     sid, _ = security.create_session(
         user["id"],
-        bool(pending["remember"]),
+        persist_seconds,
         getattr(request.state, "client_ip", ""),
         request.headers.get("user-agent"),
     )
     db.audit(user["id"], "auth.login_key", "key factor ok", getattr(request.state, "client_ip", ""))
     target = _safe_next(next) if next not in {"", "/"} else _home(user, request.state.surface)
     response = RedirectResponse(target, status_code=303)
-    _set_session(response, sid, bool(pending["remember"]), request)
+    _set_session(response, sid, persist_seconds, request)
     return response
 
 

@@ -105,15 +105,19 @@ async def setup_submit(
     db.set_setting("admin_configured_at", db.now_iso())
     setup_host = request.url.hostname or "127.0.0.1"
     if not db.get_setting("portal_common_name"):
-        db.set_setting("portal_common_name", setup_host)
+        db.set_setting("portal_common_name", "https-proxy")
+    if not db.get_setting("portal_sans") and setup_host != "https-proxy":
+        db.set_setting("portal_sans", setup_host)
     if not db.get_setting("admin_common_name"):
-        db.set_setting("admin_common_name", setup_host)
+        db.set_setting("admin_common_name", "https-proxy")
+    if not db.get_setting("admin_sans") and setup_host != "https-proxy":
+        db.set_setting("admin_sans", setup_host)
     db.audit(user_id, "setup.complete", f"admin={username}", getattr(request.state, "client_ip", "") or None)
 
-    sid, _ = security.create_session(user_id, False, getattr(request.state, "client_ip", "") or None, request.headers.get("user-agent"))
+    sid, _ = security.create_session(user_id, 0, getattr(request.state, "client_ip", "") or None, request.headers.get("user-agent"))
     secure = COOKIE_SECURE and request.state.surface != "admin-http"
     response = JSONResponse({"ok": True, "redirect": "/admin"})
-    response.set_cookie(value=security.sign_session_id(sid), **security.session_cookie_kwargs(False, secure))
+    response.set_cookie(value=security.sign_session_id(sid), **security.session_cookie_kwargs(0, secure))
     try:
         nginx.apply_all(reload=True, strict=False, timeout=5)
     except Exception:  # noqa: BLE001

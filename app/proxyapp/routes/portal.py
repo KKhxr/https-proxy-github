@@ -128,6 +128,8 @@ async def mapping_create(request: Request):
         public_path = nginx.normalize_path(str(form.get("public_path", "/")))
         if mode not in MODES or not name:
             raise ValueError("名称或模式不合法")
+        if mode.startswith("https-") and nginx.host_path_conflict(public_host, public_path):
+            raise ValueError("该访问域名 + 路径已被其他 HTTPS 映射占用")
         if not db.query_one("SELECT 1 FROM ports WHERE user_id = ? AND port = ?", (user["id"], port)):
             raise ValueError("这个端口没有分配给你")
         if db.query_one("SELECT 1 FROM mappings WHERE port = ?", (port,)):
@@ -171,7 +173,7 @@ async def mapping_create(request: Request):
             public_path,
             upstream,
             1 if form.get("upstream_tls_verify") else 0,
-            "pending_cert" if tls else "active",
+            "pending_approval",
             access_enabled,
             access_hash,
             1,
@@ -184,23 +186,11 @@ async def mapping_create(request: Request):
     if tls:
         db.execute(
             """INSERT INTO cert_requests(user_id, mapping_id, identifiers, source, status, note, created_at)
-               VALUES (?, ?, ?, ?, 'pending', '', ?)""",
+               VALUES (?, ?, ?, ?, 'waiting_mapping', '', ?)""",
             (user["id"], mapping_id, json.dumps(identifiers), source, db.now_iso()),
         )
-        db.audit(user["id"], "mapping.create", f"id={mapping_id} port={port} pending_cert")
-        return _red("/portal", ok="映射已创建，等待管理员批准证书签发")
-    try:
-        ok, error = nginx.apply_all(reload=True, strict=False)
-    except Exception as exc:  # noqa: BLE001
-        ok, error = False, str(exc)
-    if not ok:
-        db.execute(
-            "UPDATE mappings SET status='error', last_error=?, updated_at=? WHERE id=?",
-            (error[:800], db.now_iso(), mapping_id),
-        )
-        return _red("/portal", err=f"映射已保存但 nginx 未生效：{error}")
-    db.audit(user["id"], "mapping.create", f"id={mapping_id} port={port} {mode}")
-    return _red("/portal", ok="映射已创建并生效")
+    db.audit(user["id"], "mapping.create", f"id={mapping_id} port={port} pending_approval")
+    return _red("/portal", ok="映射已提交，等待管理员审批")
 
 
 @router.get("/mappings/{mapping_id}/access")
@@ -279,7 +269,7 @@ async def mapping_access_save(request: Request, mapping_id: int):
         ok, error = False, str(exc)
     db.audit(user["id"], "mapping.access", f"id={mapping_id} enabled={enabled}")
     if not ok:
-        return _red("/portal", err=f"访问验证已保存但 nginx 未热加载：{error}")
+        return _red("/portal", err="访问验证已保存但 nginx 未生效，请联系管理员查看日志")
     return _red("/portal", ok="访问验证设置已保存")
 
 
@@ -361,6 +351,17 @@ async def mapping_update(request: Request, mapping_id: int):
             error=str(exc),
         )
 
+    if mode.startswith("https-") and nginx.host_path_conflict(public_host, public_path, mapping_id):
+        return render(
+            request,
+            "portal/mapping_edit.html",
+            user=user,
+            mapping=row,
+            cert=cert,
+            identifiers=_edit_identifiers(row, cert),
+            modes=sorted(MODES),
+            error="该访问域名 + 路径已被其他 HTTPS 映射占用",
+        )
     if cert and name != row["name"]:
         return render(
             request,
@@ -392,6 +393,46 @@ async def mapping_update(request: Request, mapping_id: int):
                 error=str(exc),
             )
         source = "step" if any(i["type"] == "ip" for i in identifiers) or "." not in name else "acme"
+
+    if row["status"] in {"pending_approval", "rejected"}:
+        db.execute(
+            """UPDATE mappings SET name=?, mode=?, public_host=?, public_path=?, upstream=?,
+                   upstream_tls_verify=?, status='pending_approval', last_error='', updated_at=?
+                 WHERE id=?""",
+            (
+                name,
+                mode,
+                public_host,
+                public_path,
+                upstream,
+                1 if form.get("upstream_tls_verify") else 0,
+                db.now_iso(),
+                mapping_id,
+            ),
+        )
+        if tls:
+            waiting = db.query_one(
+                """SELECT * FROM cert_requests WHERE mapping_id=?
+                     AND status IN ('waiting_mapping','rejected') ORDER BY id DESC LIMIT 1""",
+                (mapping_id,),
+            )
+            if waiting:
+                db.execute(
+                    """UPDATE cert_requests SET identifiers=?, source=?, status='waiting_mapping',
+                           note='', decided_at=NULL, decided_by=NULL, cert_id=NULL, last_error=''
+                         WHERE id=?""",
+                    (json.dumps(identifiers), source, waiting["id"]),
+                )
+            else:
+                db.execute(
+                    """INSERT INTO cert_requests(user_id, mapping_id, identifiers, source, status, note, created_at)
+                       VALUES (?, ?, ?, ?, 'waiting_mapping', '', ?)""",
+                    (user["id"], mapping_id, json.dumps(identifiers), source, db.now_iso()),
+                )
+        else:
+            db.execute("DELETE FROM cert_requests WHERE mapping_id = ?", (mapping_id,))
+        db.audit(user["id"], "mapping.update_pending", f"id={mapping_id} mode={mode}")
+        return _red("/portal", ok="映射已重新提交，等待管理员审批")
 
     pending = db.query_one(
         """SELECT * FROM cert_requests WHERE mapping_id = ?
@@ -449,7 +490,11 @@ async def mapping_update(request: Request, mapping_id: int):
         ok, error = False, str(exc)
     db.audit(user["id"], "mapping.update", f"id={mapping_id} mode={mode} status={new_status}")
     if not ok:
-        return _red("/portal", err=f"映射已保存但 nginx 未生效：{error}")
+        db.execute(
+            "UPDATE mappings SET status='error', last_error=?, updated_at=? WHERE id=?",
+            (error[:800], db.now_iso(), mapping_id),
+        )
+        return _red("/portal", err="映射已保存但 nginx 未生效，请联系管理员查看日志")
     if new_status == "pending_cert":
         return _red("/portal", ok="映射已更新，等待管理员批准证书签发")
     return _red("/portal", ok="映射配置已更新")
@@ -458,6 +503,7 @@ async def mapping_update(request: Request, mapping_id: int):
 @router.post("/mappings/{mapping_id}/renew")
 async def mapping_renew(request: Request, mapping_id: int):
     user = _guard(request)
+    await _form(request)
     row = db.query_one(
         "SELECT m.*, c.id AS cert_id, c.source FROM mappings m LEFT JOIN certs c ON c.id=m.cert_id WHERE m.id=? AND m.user_id=?",
         (mapping_id, user["id"]),
@@ -474,6 +520,7 @@ async def mapping_renew(request: Request, mapping_id: int):
 @router.post("/challenges/{challenge_id}/confirm")
 async def challenge_confirm(request: Request, challenge_id: int):
     user = _guard(request)
+    await _form(request)
     row = db.query_one(
         """SELECT c.* FROM challenges c JOIN cert_requests r ON r.id = c.cert_request_id
             WHERE c.id = ? AND r.user_id = ?""",

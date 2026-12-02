@@ -1,5 +1,7 @@
 #!/bin/sh
 set -eu
+APP_VERSION="v1.1"
+printf '内网 HTTPS 代理 %s\n' "$APP_VERSION"
 cd "$(dirname "$0")/.."
 
 if [ ! -f .env ]; then

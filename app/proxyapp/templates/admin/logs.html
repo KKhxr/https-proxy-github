@@ -2,6 +2,14 @@
 {% block title %}日志 · {{ app_name }}{% endblock %}
 {% block content %}
 <h2>访问日志与统计</h2>
+<div class="inline mb">
+  <form method="post" action="/admin/logs/clear"
+        onsubmit="return confirm('最近明细将被清空，累计统计保留；完整日志会备份到 data/logs/backup/，确定？')">
+    <input type="hidden" name="_csrf" value="{{ csrf }}">
+    <button class="btn danger small" type="submit">清除日志</button>
+  </form>
+  <span class="muted small">只清空最近明细；请求数/流量等累计统计保留；完整日志备份保存在 data/logs/backup/</span>
+</div>
 <form method="get" action="/admin/logs" class="inline mb">
   <label style="margin:0">时间范围</label>
   <select name="hours" onchange="this.form.submit()">

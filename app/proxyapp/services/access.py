@@ -73,6 +73,6 @@ def safe_next(value: str | None) -> str:
     value = (value or "").strip()
     if not value.startswith("/") or value.startswith("//"):
         return "/"
-    if len(value) > 2000 or "\r" in value or "\n" in value:
+    if len(value) > 2000 or "\\" in value or "\r" in value or "\n" in value:
         return "/"
     return value

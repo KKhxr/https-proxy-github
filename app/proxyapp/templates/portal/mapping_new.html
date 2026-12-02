@@ -45,7 +45,7 @@
     <input type="text" name="identifiers" placeholder="app.example.lan 或 192.0.2.10">
 
     <label class="inline" style="font-weight:400">
-      <input type="checkbox" name="upstream_tls_verify"> 校验上游 HTTPS 证书
+      <input type="checkbox" name="upstream_tls_verify" checked> 校验上游 HTTPS 证书
     </label>
 
     <label class="inline" style="font-weight:600">
@@ -59,7 +59,7 @@
 
     <button class="btn mt" type="submit">创建映射</button>
     <p class="muted small">
-      HTTPS 模式会提交证书申请，管理员批准后签发；续签不需要再审批。
+      提交后需要管理员先批准映射；HTTPS 映射批准后再审批证书。
       IP 证书走 step-ca JWK，域名证书走 ACME。
     </p>
   </form>

@@ -10,7 +10,7 @@
 <h2>编辑映射</h2>
 <p class="muted">
   端口 <span class="mono">{{ mapping['port'] }}</span> 是管理员分配的，不能在这里修改。
-  当前状态：<span class="badge {{ 'ok' if mapping['status'] == 'active' else ('warn' if mapping['status'] == 'pending_cert' else 'err') }}">{{ mapping['status'] }}</span>
+  当前状态：<span class="badge {{ 'ok' if mapping['status'] == 'active' else ('warn' if mapping['status'] in ('pending_cert', 'pending_approval') else 'err') }}">{{ mapping['status'] }}</span>
 </p>
 <p><a href="/portal">← 返回我的服务</a></p>
 
@@ -63,7 +63,7 @@
     {% else %}
       <label>附加域名 / IP <span class="hint">（可选，逗号分隔；名称会自动作为第一个 SAN）</span></label>
       <input type="text" name="identifiers" value="{{ identifiers }}" placeholder="app.example.lan 或 192.0.2.10">
-      <p class="muted small">改成 HTTPS 模式会提交证书申请，管理员批准后生效；映射名称必须能作为域名或 IP。</p>
+      <p class="muted small">提交后需要管理员先批准映射；HTTPS 映射批准后再审批证书。映射名称必须能作为域名或 IP。</p>
     {% endif %}
 
     <button class="btn mt" type="submit">保存修改</button>

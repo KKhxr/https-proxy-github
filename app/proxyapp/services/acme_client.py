@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import datetime
 import hashlib
+import re
 import time
 from pathlib import Path
 from typing import Callable
@@ -129,7 +130,15 @@ def _register(client: acme_client.ClientV2, net: ClientNetwork) -> None:
         raise AcmeError(f"ACME 账号已存在但缺少 Location：{exc}") from exc
     except errors.Error as exc:
         kid = _setting("acme_eab_kid")
-        hmac_b64 = _setting("acme_eab_hmac")
+        hmac_b64 = ""
+        stored_hmac = _setting("acme_eab_hmac_enc")
+        if stored_hmac:
+            try:
+                hmac_b64 = crypto.decrypt_text(stored_hmac)
+            except Exception:  # noqa: BLE001
+                hmac_b64 = ""
+        if not hmac_b64:
+            hmac_b64 = _setting("acme_eab_hmac")
         if not (kid and hmac_b64):
             raise AcmeError(f"ACME 账号注册失败：{exc}") from exc
         try:
@@ -239,6 +248,8 @@ def issue(
             elif challenge_type == "http-01":
                 if _setting("acme_http01_enabled") != "1":
                     raise AcmeError("HTTP-01 默认关闭，请在设置中启用（且 CA 必须能访问 80 端口）")
+                if not re.fullmatch(r"[A-Za-z0-9_-]{43}", str(challb.token or "")):
+                    raise AcmeError("HTTP-01 token 格式非法")
                 challenge_dir = ACME_DIR / ".well-known" / "acme-challenge"
                 challenge_dir.mkdir(parents=True, exist_ok=True)
                 (challenge_dir / challb.token).write_text(keyauth, encoding="utf-8")

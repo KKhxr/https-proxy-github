@@ -47,6 +47,11 @@ def snapshot(cert_row, note: str = "") -> int | None:
     else:
         (target / "chain.pem").write_text("", encoding="utf-8")
     (target / "privkey.pem").chmod(0o600)
+    for name in ("fullchain.pem", "chain.pem"):
+        try:
+            (target / name).chmod(0o644)
+        except OSError:
+            pass
 
     return db.execute(
         """INSERT INTO cert_history(cert_id, mapping_id, kind, source, common_name, sans, serial,
@@ -90,6 +95,13 @@ def restore(history_id: int) -> tuple[bool, str]:
     src_key = Path(row["key_path"])
     if not src_cert.exists() or not src_key.exists():
         return False, "历史文件已丢失，无法回滚"
+    try:
+        cert_text = src_cert.read_text(encoding="utf-8")
+        key_text = src_key.read_text(encoding="utf-8")
+        leaf = certs.load_certificates(cert_text)[0]
+        certs.validate_pair(leaf, certs.load_private_key(key_text))
+    except Exception as exc:  # noqa: BLE001
+        return False, f"快照证书/私钥校验失败：{exc}"
 
     cert_path = current["cert_path"] or str(
         CERTS_DIR / ("mappings" if current["kind"] == "mapping" else current["kind"]) / "fullchain.pem"

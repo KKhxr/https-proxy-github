@@ -23,6 +23,7 @@ server {
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-Forwarded-Port {{ portal_port }};
         proxy_set_header X-Proxy-Surface portal;
+        proxy_set_header X-Mapping-Port "";
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
         proxy_read_timeout 120s;

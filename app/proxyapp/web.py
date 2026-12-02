@@ -5,7 +5,7 @@ from pathlib import Path
 
 from fastapi.templating import Jinja2Templates
 
-from .config import APP_NAME
+from .config import APP_AUTHOR, APP_DEVELOPER, APP_NAME, APP_VERSION, BILIBILI_NAME, BILIBILI_URL, GITHUB_REPO, GITEE_REPO
 
 templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent / "templates"))
 
@@ -43,6 +43,13 @@ templates.env.filters["days"] = _days
 templates.env.filters["dt"] = _dt
 templates.env.filters["ts"] = _ts
 templates.env.globals["app_name"] = APP_NAME
+templates.env.globals["app_version"] = APP_VERSION
+templates.env.globals["app_author"] = APP_AUTHOR
+templates.env.globals["app_developer"] = APP_DEVELOPER
+templates.env.globals["github_repo"] = GITHUB_REPO
+templates.env.globals["gitee_repo"] = GITEE_REPO
+templates.env.globals["bilibili_name"] = BILIBILI_NAME
+templates.env.globals["bilibili_url"] = BILIBILI_URL
 
 
 def render(request, name: str, **context):

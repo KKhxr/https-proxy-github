@@ -41,9 +41,13 @@
         <td>{{ m['name'] }}</td>
         <td class="mono small">
           {% set scheme = 'https' if m['mode'].startswith('https-') else 'http' %}
+          {% if m['status'] == 'active' %}
           <a href="/portal/go/{{ m['id'] }}" target="_blank" rel="noopener">
             {{ scheme }}://{{ request.url.hostname }}:{{ m['port'] }}{{ m['public_path'] }}
           </a>
+          {% else %}
+          <span>{{ scheme }}://{{ request.url.hostname }}:{{ m['port'] }}{{ m['public_path'] }}</span>
+          {% endif %}
         </td>
         <td class="mono">
           {{ m['mode'] }}
@@ -51,14 +55,16 @@
         </td>
         <td class="mono small">{{ m['upstream'] }}</td>
         <td>
-          <span class="badge {{ 'ok' if m['status'] == 'active' else ('warn' if m['status'] == 'pending_cert' else 'err') }}">{{ m['status'] }}</span>
+          <span class="badge {{ 'ok' if m['status'] == 'active' else ('warn' if m['status'] in ('pending_cert', 'pending_approval') else 'err') }}">{{ m['status'] }}</span>
           {% if m['access_enabled'] %}<span class="badge info">令牌</span>{% endif %}
-          {% if m['last_error'] %}<div class="small error-text">{{ m['last_error'][:100] }}</div>{% endif %}
+          {% if m['last_error'] %}<div class="small error-text">配置未生效或申请失败，请联系管理员查看日志</div>{% endif %}
         </td>
         <td class="small">{{ (m['cert_not_after']|days) if m['cert_not_after'] else '-' }}</td>
         <td class="actions">
           <a class="btn secondary small" href="/portal/mappings/{{ m['id'] }}/edit">编辑</a>
+          {% if m['status'] == 'active' %}
           <a class="btn secondary small" href="/portal/mappings/{{ m['id'] }}/access">访问验证</a>
+          {% endif %}
           {% if m['cert_id'] and m['cert_status'] == 'active' %}
           <form method="post" action="/portal/mappings/{{ m['id'] }}/renew">
             <input type="hidden" name="_csrf" value="{{ csrf }}">
@@ -98,7 +104,7 @@
         <tr>
           <td class="mono">{{ r['port'] or '-' }}</td>
           <td><span class="badge {{ 'ok' if r['status'] == 'issued' else ('warn' if r['status'] == 'pending' else 'err') }}">{{ r['status'] }}</span></td>
-          <td class="small">{{ r['last_error'] or '' }}</td>
+          <td class="small">{{ '处理失败，请联系管理员' if r['last_error'] else '' }}</td>
         </tr>
       {% else %}
         <tr><td colspan="3" class="muted">暂无</td></tr>

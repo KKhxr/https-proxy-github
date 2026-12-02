@@ -1,0 +1,15 @@
+# Top-level runtime lock generated from the tested environment.
+# Regenerate after intentionally upgrading dependencies.
+fastapi==0.165.0
+uvicorn[standard]==0.54.0
+Jinja2==3.1.6
+python-multipart==0.0.34
+itsdangerous==2.2.0
+bcrypt==4.3.0
+cryptography==43.0.3
+pyOpenSSL==24.2.1
+requests==2.34.2
+httpx==0.29.0
+dnspython==2.9.2
+acme==3.0.1
+josepy==1.14.0

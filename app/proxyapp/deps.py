@@ -47,8 +47,6 @@ def require_portal_user(request: Request) -> sqlite3.Row:
 
 def require_surface(request: Request, allowed: set[str]) -> None:
     surface = getattr(request.state, "surface", "direct")
-    if surface == "direct":
-        return
     if surface not in allowed:
         raise HTTPException(status_code=404, detail="Not found")
 

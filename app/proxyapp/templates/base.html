@@ -10,6 +10,7 @@
 {% if user %}
 {% set path = request.url.path %}
 <header class="topbar">
+  <a class="about-link" href="/about">关于 <span class="version-badge">{{ app_version }}</span></a>
   <a class="brand" href="{{ '/admin' if user['role'] == 'admin' and surface in ('admin', 'admin-http', 'direct') else '/portal' }}">内网 HTTPS 代理</a>
   <nav>
     {% if user['role'] == 'admin' and surface in ('admin', 'admin-http', 'direct') %}

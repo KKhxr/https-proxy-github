@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}关于 · {{ app_name }}{% endblock %}
+{% block content %}
+<h2>关于</h2>
+<div class="card narrow">
+  <h3>{{ app_name }} <span class="badge info">v1.1</span></h3>
+  <p class="muted">统一的内网 HTTPS 入口、映射、证书与访问控制。</p>
+  <dl class="about-list">
+    <dt>作者</dt><dd>{{ app_author }}</dd>
+    <dt>开发者</dt><dd>{{ app_developer }}</dd>
+    <dt>版本</dt><dd><span class="mono">v1.1</span></dd>
+    {% if github_repo %}<dt>GitHub</dt><dd><a href="{{ github_repo }}" target="_blank" rel="noopener noreferrer">{{ github_repo }}</a></dd>{% endif %}
+    {% if gitee_repo %}<dt>Gitee</dt><dd><a href="{{ gitee_repo }}" target="_blank" rel="noopener noreferrer">{{ gitee_repo }}</a></dd>{% endif %}
+    <dt>Bilibili</dt><dd><a href="{{ bilibili_url }}" target="_blank" rel="noopener noreferrer">{{ bilibili_name }}</a></dd>
+  </dl>
+  {% if user %}<a class="btn secondary small" href="{{ '/admin' if user['role'] == 'admin' and surface in ('admin', 'admin-http', 'direct') else '/portal' }}">返回</a>{% else %}<a class="btn secondary small" href="/login">登录</a>{% endif %}
+</div>
+{% endblock %}

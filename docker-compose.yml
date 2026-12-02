@@ -4,6 +4,10 @@ services:
   app:
     build: ./app
     network_mode: host
+    labels:
+      org.opencontainers.image.version: "v1.1"
+      org.opencontainers.image.authors: "KKhxr"
+      org.opencontainers.image.source: "https://github.com/KKhxr/https-proxy"
     env_file: .env
     environment:
       DATA_DIR: /data

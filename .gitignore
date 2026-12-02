@@ -12,3 +12,4 @@ __pycache__/
 *.crt
 *.sqlite
 app/tests/__pycache__/
+*.zip

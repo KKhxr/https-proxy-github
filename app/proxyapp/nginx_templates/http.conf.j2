@@ -32,14 +32,14 @@ server {
 {% endif %}
 {% for item in default_path_redirects %}
     location = {{ item.path }} {
-        return 301 https://$host:{{ item.port }}$request_uri;
+        return 301 https://$server_addr:{{ item.port }}$request_uri;
     }
     location ^~ {{ item.path }}/ {
-        return 301 https://$host:{{ item.port }}$request_uri;
+        return 301 https://$server_addr:{{ item.port }}$request_uri;
     }
 {% endfor %}
     location / {
-        return 301 https://$host:{{ portal_port }}$request_uri;
+        return 301 https://$server_addr:{{ portal_port }}$request_uri;
     }
 }
 {% for host in host_redirects %}

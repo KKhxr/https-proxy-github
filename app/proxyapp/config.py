@@ -15,6 +15,13 @@ from pathlib import Path
 
 APP_NAME = "内网 HTTPS 代理"
 APP_SLUG = "intranet-https-proxy"
+APP_VERSION = "v1.1"
+APP_AUTHOR = "KKhxr"
+APP_DEVELOPER = "KKhxr"
+GITHUB_REPO = "https://github.com/KKhxr/https-proxy"
+GITEE_REPO = "https://gitee.com/KKhxr/https-proxy"
+BILIBILI_NAME = "热爱电学的小朋友"
+BILIBILI_URL = "https://space.bilibili.com/3546940740470917"
 
 DATA_DIR = Path(os.getenv("DATA_DIR", "/data")).expanduser()
 APP_PORT = int(os.getenv("APP_PORT", "18081"))
@@ -38,7 +45,6 @@ ACCESS_LOG = LOGS_DIR / "access.log"
 ACCESS_OFFSET = LOGS_DIR / ".access.offset"
 
 SESSION_COOKIE = "proxy_session"
-REMEMBER_HOURS = 48
 IDLE_MINUTES = 120
 PENDING_LOGIN_SECONDS = 300
 SETUP_LOCK_KEY = "setup_done"
@@ -52,7 +58,7 @@ DEFAULT_RENEW_DAYS = 7
 MIN_RENEW_HOURS = 24
 MAX_RENEW_DAYS = 365
 
-SURFACES = {"admin", "admin-http", "portal", "direct"}
+SURFACES = {"admin", "admin-http", "portal", "mapping", "direct"}
 
 
 def ensure_dirs() -> None:
@@ -79,4 +85,35 @@ def _load_secret() -> bytes:
 
 ensure_dirs()
 SECRET = _load_secret()
-FERNET_KEY = base64.urlsafe_b64encode(hashlib.sha256(SECRET).digest())
+KDF_SALT_PATH = DATA_DIR / "kdf.salt"
+
+
+def _load_kdf_salt() -> bytes:
+    try:
+        salt = KDF_SALT_PATH.read_bytes()
+    except OSError:
+        salt = b""
+    if len(salt) >= 16:
+        return salt[:16]
+    salt = secrets.token_bytes(16)
+    KDF_SALT_PATH.write_bytes(salt)
+    try:
+        KDF_SALT_PATH.chmod(0o600)
+    except OSError:
+        pass
+    return salt
+
+
+KDF_SALT = _load_kdf_salt()
+FERNET_KEY = base64.urlsafe_b64encode(
+    hashlib.scrypt(
+        SECRET,
+        salt=KDF_SALT,
+        n=2**14,
+        r=8,
+        p=1,
+        dklen=32,
+    )
+)
+# Kept only to decrypt credentials written before the KDF upgrade.
+LEGACY_FERNET_KEY = base64.urlsafe_b64encode(hashlib.sha256(SECRET).digest())

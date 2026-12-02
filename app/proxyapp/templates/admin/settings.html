@@ -33,8 +33,9 @@
         <input type="text" name="acme_eab_kid" value="{{ s.get('acme_eab_kid', '') }}">
       </div>
       <div>
-        <label>EAB HMAC <span class="hint">（base64url）</span></label>
-        <input type="text" name="acme_eab_hmac" value="{{ s.get('acme_eab_hmac', '') }}">
+        <label>EAB HMAC <span class="hint">（base64url；留空保留当前值）</span></label>
+        <input type="password" name="acme_eab_hmac" value="" autocomplete="off"
+               placeholder="{{ '已设置，留空不修改' if s.get('acme_eab_hmac_enc') else '未设置' }}">
       </div>
     </div>
     <div class="mb">
@@ -122,7 +123,7 @@
       </div>
       <div>
         <label>门户访问名 / IP</label>
-        <input type="text" name="portal_common_name" value="{{ s.get('portal_common_name', '127.0.0.1') }}">
+        <input type="text" name="portal_common_name" value="{{ s.get('portal_common_name', 'https-proxy') }}">
       </div>
     </div>
     <label>额外 SAN <span class="hint">（逗号分隔，可选）</span></label>
@@ -134,7 +135,7 @@
     <div class="grid cols-2">
       <div>
         <label>签发名称 / IP</label>
-        <input type="text" name="admin_common_name" value="{{ s.get('admin_common_name', '127.0.0.1') }}">
+        <input type="text" name="admin_common_name" value="{{ s.get('admin_common_name', 'https-proxy') }}">
       </div>
       <div>
         <label>额外 SAN <span class="hint">（逗号分隔，可选）</span></label>
@@ -161,7 +162,7 @@
   <div class="card">
     <h3>访问控制</h3>
     <label>管理口允许的网段 <span class="hint">（每行一个 CIDR；留空不限制，仅建议内网）</span></label>
-    <textarea name="admin_allowed_cidrs" rows="3" placeholder="10.0.0.0/8">{{ s.get('admin_allowed_cidrs', '') }}</textarea>
+    <textarea name="admin_allowed_cidrs" rows="3" placeholder="192.168.0.0/16">{{ s.get('admin_allowed_cidrs', '') }}</textarea>
     <label class="inline" style="font-weight:400;margin-top:14px">
       <input type="checkbox" name="insecure_http_admin" {{ 'checked' if s.get('insecure_http_admin') == '1' }}>
       启用 HTTP 管理接口（不安全，20080/admin）

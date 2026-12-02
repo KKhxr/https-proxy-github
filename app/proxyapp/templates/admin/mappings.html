@@ -9,6 +9,11 @@
 } %}
 <h2>映射管理</h2>
 
+{% if pending_mapping_count %}
+<div class="warnbox">
+  有 {{ pending_mapping_count }} 个新映射等待审批。批准后才会创建端口监听/进入证书流程。
+</div>
+{% endif %}
 {% if pending_cert_count %}
 <div class="warnbox">
   有 {{ pending_cert_count }} 个待审批的证书申请。可以在下面的映射行直接“批准证书”，
@@ -67,7 +72,7 @@
       </div>
       <div style="display:flex;align-items:flex-end">
         <label class="inline" style="font-weight:400">
-          <input type="checkbox" name="upstream_tls_verify"> 校验上游 HTTPS 证书
+          <input type="checkbox" name="upstream_tls_verify" checked> 校验上游 HTTPS 证书
         </label>
       </div>
       <div style="display:flex;align-items:flex-end">
@@ -106,13 +111,23 @@
         </td>
         <td class="mono small">{{ m['upstream'] }}</td>
         <td>
-          <span class="badge {{ 'ok' if m['status'] == 'active' else ('warn' if m['status'] == 'pending_cert' else 'err') }}">{{ m['status'] }}</span>
+          <span class="badge {{ 'ok' if m['status'] == 'active' else ('warn' if m['status'] in ('pending_cert', 'pending_approval') else 'err') }}">{{ m['status'] }}</span>
           {% if m['access_enabled'] %}<span class="badge info">令牌</span>{% endif %}
           {% if m['pending_request_id'] %}<div class="small muted">待审批证书：{{ m['pending_identifiers'] }}</div>{% endif %}
           {% if m['last_error'] %}<div class="small error-text">{{ m['last_error'][:120] }}</div>{% endif %}
         </td>
         <td class="small">{{ m['cert_not_after']|days if m['cert_not_after'] else '-' }}</td>
         <td class="actions">
+          {% if m['status'] == 'pending_approval' %}
+          <form method="post" action="/admin/mappings/{{ m['id'] }}/approve">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button class="btn small" type="submit">批准映射</button>
+          </form>
+          <form method="post" action="/admin/mappings/{{ m['id'] }}/reject">
+            <input type="hidden" name="_csrf" value="{{ csrf }}">
+            <button class="btn danger small" type="submit">拒绝</button>
+          </form>
+          {% endif %}
           {% if m['pending_request_id'] %}
           <form method="post" action="/admin/certs/requests/{{ m['pending_request_id'] }}/approve" class="inline-form">
             <input type="hidden" name="_csrf" value="{{ csrf }}">

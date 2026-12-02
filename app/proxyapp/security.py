@@ -21,13 +21,26 @@ from . import db
 from .config import (
     IDLE_MINUTES,
     PENDING_LOGIN_SECONDS,
-    REMEMBER_HOURS,
     SECRET,
     SESSION_COOKIE,
 )
 
 SESSION_SALT = "proxy-session-v1"
 _cookie_serializer = URLSafeTimedSerializer(SECRET, salt=SESSION_SALT)
+
+PERSIST_SESSION = 0
+PERSIST_2H = 2 * 3600
+PERSIST_7D = 7 * 24 * 3600
+PERSIST_OPTIONS = {PERSIST_SESSION, PERSIST_2H, PERSIST_7D}
+MAX_SESSION_SECONDS = PERSIST_7D
+
+
+def parse_persist(value) -> int:
+    try:
+        seconds = int(str(value or "0"))
+    except (TypeError, ValueError):
+        return PERSIST_SESSION
+    return seconds if seconds in PERSIST_OPTIONS else PERSIST_SESSION
 
 _PASSWORD_MIN = 10
 
@@ -71,25 +84,37 @@ def sign_session_id(session_id: str) -> str:
 
 def unsign_session_id(value: str) -> str | None:
     try:
-        return _cookie_serializer.loads(value, max_age=REMEMBER_HOURS * 3600)
+        return _cookie_serializer.loads(value, max_age=MAX_SESSION_SECONDS + 300)
     except (BadSignature, TypeError):
         return None
 
 
 def create_session(
     user_id: int,
-    remember: bool,
+    persist_seconds: int,
     ip: str | None,
     ua: str | None,
 ) -> tuple[str, str]:
     sid = secrets.token_urlsafe(32)
     csrf = secrets.token_urlsafe(24)
     now = time.time()
-    ttl = (REMEMBER_HOURS * 3600) if remember else (IDLE_MINUTES * 60)
+    persist_seconds = parse_persist(persist_seconds)
+    ttl = persist_seconds if persist_seconds > 0 else (IDLE_MINUTES * 60)
     db.execute(
-        """INSERT INTO sessions(id, user_id, csrf, remember, created_at, last_seen, expires_at, ip, ua)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-        (sid, user_id, csrf, 1 if remember else 0, now, now, now + ttl, ip, (ua or "")[:300]),
+        """INSERT INTO sessions(id, user_id, csrf, remember, persist_seconds, created_at, last_seen, expires_at, ip, ua)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (
+            sid,
+            user_id,
+            csrf,
+            1 if persist_seconds else 0,
+            persist_seconds,
+            now,
+            now,
+            now + ttl,
+            ip,
+            (ua or "")[:300],
+        ),
     )
     return sid, csrf
 
@@ -103,7 +128,8 @@ def load_session(sid: str | None) -> sqlite3.Row | None:
     now = time.time()
     if now > float(row["expires_at"]):
         return None
-    if not row["remember"] and now - float(row["last_seen"]) > IDLE_MINUTES * 60:
+    persist_seconds = int(row["persist_seconds"] or 0)
+    if persist_seconds <= 0 and now - float(row["last_seen"]) > IDLE_MINUTES * 60:
         return None
     return row
 
@@ -112,10 +138,17 @@ def touch_session(row: sqlite3.Row) -> None:
     now = time.time()
     if now - float(row["last_seen"]) < 45:
         return
-    ttl = (REMEMBER_HOURS * 3600) if row["remember"] else (IDLE_MINUTES * 60)
+    persist_seconds = int(row["persist_seconds"] or 0)
+    if persist_seconds > 0:
+        # Persistent sessions have an absolute expiry; only refresh last_seen.
+        db.execute(
+            "UPDATE sessions SET last_seen = ? WHERE id = ?",
+            (now, row["id"]),
+        )
+        return
     db.execute(
         "UPDATE sessions SET last_seen = ?, expires_at = ? WHERE id = ?",
-        (now, now + ttl, row["id"]),
+        (now, now + IDLE_MINUTES * 60, row["id"]),
     )
 
 
@@ -127,14 +160,15 @@ def revoke_user_sessions(user_id: int) -> None:
     db.execute("UPDATE sessions SET revoked = 1 WHERE user_id = ?", (user_id,))
 
 
-def session_cookie_kwargs(remember: bool, secure: bool) -> dict[str, Any]:
+def session_cookie_kwargs(persist_seconds: int, secure: bool) -> dict[str, Any]:
+    persist_seconds = parse_persist(persist_seconds)
     return {
         "key": SESSION_COOKIE,
         "httponly": True,
         "samesite": "lax",
         "secure": secure,
         "path": "/",
-        "max_age": (REMEMBER_HOURS * 3600) if remember else None,
+        "max_age": persist_seconds if persist_seconds > 0 else None,
     }
 
 
@@ -187,14 +221,24 @@ def verify_login_signature(public_pem: str, nonce: str, signature_b64: str) -> b
         return False
 
 
-def create_pending_login(user_id: int, remember: bool, ip: str | None) -> tuple[str, str]:
+def create_pending_login(user_id: int, persist_seconds: int, ip: str | None) -> tuple[str, str]:
     pending_id = secrets.token_urlsafe(24)
     nonce = secrets.token_urlsafe(32)
     now = time.time()
+    persist_seconds = parse_persist(persist_seconds)
     db.execute(
-        """INSERT INTO pending_logins(id, user_id, nonce, remember, attempts, created_at, expires_at, ip)
-           VALUES (?, ?, ?, ?, 0, ?, ?, ?)""",
-        (pending_id, user_id, nonce, 1 if remember else 0, now, now + PENDING_LOGIN_SECONDS, ip),
+        """INSERT INTO pending_logins(id, user_id, nonce, remember, persist_seconds, attempts, created_at, expires_at, ip)
+           VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)""",
+        (
+            pending_id,
+            user_id,
+            nonce,
+            1 if persist_seconds else 0,
+            persist_seconds,
+            now,
+            now + PENDING_LOGIN_SECONDS,
+            ip,
+        ),
     )
     return pending_id, nonce
 
@@ -250,10 +294,13 @@ login_limiter = RateLimiter()
 
 
 def client_ip(scope_headers: dict[str, str], fallback: str | None) -> str:
-    real = scope_headers.get("x-real-ip")
-    if real:
-        return real.strip()
-    forwarded = scope_headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return fallback or ""
+    peer = (fallback or "").strip()
+    # Only trust proxy headers when the TCP peer is the local nginx.
+    if peer in {"127.0.0.1", "::1"}:
+        real = scope_headers.get("x-real-ip")
+        if real:
+            return real.strip()
+        forwarded = scope_headers.get("x-forwarded-for")
+        if forwarded:
+            return forwarded.split(",")[0].strip()
+    return peer

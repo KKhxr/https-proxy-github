@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     user_id INTEGER NOT NULL,
     csrf TEXT NOT NULL,
     remember INTEGER NOT NULL DEFAULT 0,
+    persist_seconds INTEGER NOT NULL DEFAULT 0,
     created_at REAL NOT NULL,
     last_seen REAL NOT NULL,
     expires_at REAL NOT NULL,
@@ -53,6 +54,7 @@ CREATE TABLE IF NOT EXISTS pending_logins (
     user_id INTEGER NOT NULL,
     nonce TEXT NOT NULL,
     remember INTEGER NOT NULL DEFAULT 0,
+    persist_seconds INTEGER NOT NULL DEFAULT 0,
     attempts INTEGER NOT NULL DEFAULT 0,
     created_at REAL NOT NULL,
     expires_at REAL NOT NULL,
@@ -89,7 +91,7 @@ CREATE TABLE IF NOT EXISTS mappings (
     public_host TEXT,
     public_path TEXT NOT NULL DEFAULT '/',
     upstream TEXT NOT NULL,
-    upstream_tls_verify INTEGER NOT NULL DEFAULT 0,
+    upstream_tls_verify INTEGER NOT NULL DEFAULT 1,
     cert_id INTEGER,
     status TEXT NOT NULL DEFAULT 'active',
     last_error TEXT,
@@ -204,7 +206,8 @@ CREATE TABLE IF NOT EXISTS access_log (
     status INTEGER,
     bytes INTEGER,
     host TEXT,
-    ua TEXT
+    ua TEXT,
+    archived INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_access_ts ON access_log(ts);
@@ -258,6 +261,18 @@ CERT_REQUEST_MIGRATIONS = {
     "auto_renew": "INTEGER NOT NULL DEFAULT 1",
 }
 
+SESSION_MIGRATIONS = {
+    "persist_seconds": "INTEGER NOT NULL DEFAULT 0",
+}
+
+PENDING_LOGIN_MIGRATIONS = {
+    "persist_seconds": "INTEGER NOT NULL DEFAULT 0",
+}
+
+ACCESS_LOG_MIGRATIONS = {
+    "archived": "INTEGER NOT NULL DEFAULT 0",
+}
+
 
 def init_db() -> None:
     with connection() as conn:
@@ -266,11 +281,21 @@ def init_db() -> None:
             ("mappings", MAPPING_MIGRATIONS),
             ("certs", CERT_MIGRATIONS),
             ("cert_requests", CERT_REQUEST_MIGRATIONS),
+            ("sessions", SESSION_MIGRATIONS),
+            ("pending_logins", PENDING_LOGIN_MIGRATIONS),
+            ("access_log", ACCESS_LOG_MIGRATIONS),
         ):
             columns = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
             for name, ddl in migrations.items():
                 if name not in columns:
                     conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
+        # Preserve old "remember me" sessions as 48h absolute sessions.
+        conn.execute(
+            "UPDATE sessions SET persist_seconds=172800 WHERE remember=1 AND persist_seconds=0"
+        )
+        conn.execute(
+            "UPDATE pending_logins SET persist_seconds=172800 WHERE remember=1 AND persist_seconds=0"
+        )
         conn.commit()
 
 

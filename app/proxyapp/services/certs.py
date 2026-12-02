@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ipaddress
 import math
+import os
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -343,17 +344,32 @@ def build_from_upload(
     return cert_to_pem(leaf), key_to_pem(key), chain, cert_info(leaf)
 
 
+def _atomic_write_text(path: Path, text: str, mode: int = 0o644) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(text)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
 def write_bundle(directory: Path, cert_pem: str, key_pem: str, chain_pem: str = "") -> dict[str, str]:
     directory.mkdir(parents=True, exist_ok=True)
     fullchain = cert_pem + (chain_pem or "")
-    (directory / "fullchain.pem").write_text(fullchain, encoding="utf-8")
-    (directory / "privkey.pem").write_text(key_pem, encoding="utf-8")
-    (directory / "cert.pem").write_text(cert_pem, encoding="utf-8")
-    (directory / "chain.pem").write_text(chain_pem or "", encoding="utf-8")
+    _atomic_write_text(directory / "fullchain.pem", fullchain)
+    _atomic_write_text(directory / "privkey.pem", key_pem, 0o600)
+    _atomic_write_text(directory / "cert.pem", cert_pem)
+    _atomic_write_text(directory / "chain.pem", chain_pem or "")
+    key_path = directory / "privkey.pem"
     try:
-        (directory / "privkey.pem").chmod(0o600)
+        os.chown(key_path, 0, int(os.getenv("NGINX_GID", "101")))
+        key_path.chmod(0o640)
     except OSError:
-        pass
+        try:
+            key_path.chmod(0o600)
+        except OSError:
+            pass
     return {
         "fullchain": str(directory / "fullchain.pem"),
         "privkey": str(directory / "privkey.pem"),

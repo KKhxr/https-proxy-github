@@ -29,7 +29,7 @@
     </p>
 
     <label>设置 / 更换访问令牌</label>
-    <input type="text" name="token" autocomplete="off" placeholder="{{ '留空则保留当前令牌' if has_token else '首次开启必须设置，8–200 位且不能有空格' }}">
+    <input type="password" name="token" autocomplete="off" placeholder="{{ '留空则保留当前令牌' if has_token else '首次开启必须设置，8–200 位且不能有空格' }}">
     {% if has_token %}
       <p class="small"><span class="badge ok">已设置令牌</span> 只保存 HMAC-SHA-256 哈希，页面不会显示原令牌。</p>
     {% else %}

@@ -238,7 +238,7 @@ def _renew_cert(cert_id: int) -> None:
         return
     try:
         if row["kind"] == "portal":
-            common = _setting("portal_common_name", "127.0.0.1")
+            common = _setting("portal_common_name", "https-proxy")
             extra = [v.strip() for v in _setting("portal_sans", "").split(",") if v.strip()]
             sans = [common] + extra
             if row["source"] != "acme":
@@ -247,7 +247,7 @@ def _renew_cert(cert_id: int) -> None:
                     sans.append(remote)
             sans = list(dict.fromkeys(sans))
         elif row["kind"] == "admin":
-            common = _setting("admin_common_name", "127.0.0.1")
+            common = _setting("admin_common_name", "https-proxy")
             extra = [v.strip() for v in _setting("admin_sans", "").split(",") if v.strip()]
             remote = _setting("remote_admin_ip", "").strip()
             sans = list(dict.fromkeys([common] + extra + ([remote] if remote else [])))
@@ -329,7 +329,7 @@ def start_admin_cert() -> bool:
 
 
 def _issue_admin_cert() -> None:
-    common_name = _setting("admin_common_name", "127.0.0.1")
+    common_name = _setting("admin_common_name", "https-proxy")
     extra = [v.strip() for v in _setting("admin_sans", "").split(",") if v.strip()]
     remote = _setting("remote_admin_ip", "").strip()
     sans = list(dict.fromkeys([common_name] + extra + ([remote] if remote else [])))
@@ -394,13 +394,28 @@ def _issue_admin_cert() -> None:
         db.audit(None, "cert.admin_failed", message)
 
 
-def start_portal_cert() -> bool:
-    return _start("portal-cert", _issue_portal_cert)
+def start_portal_cert(replace_old: bool = False) -> bool:
+    return _start("portal-cert", _issue_portal_cert, replace_old)
 
 
-def _issue_portal_cert() -> None:
+def _revoke_old_portal_cert(row, old_cert_pem: str | None = None) -> tuple[bool, str]:
+    try:
+        if row["source"] == "step" and row["serial"]:
+            return stepca.revoke(str(int(str(row["serial"]), 16)))
+        if row["source"] == "acme":
+            if old_cert_pem:
+                return acme_client.revoke_cert(old_cert_pem)
+            path = Path(row["cert_path"] or "")
+            if path.exists():
+                return acme_client.revoke_cert(path.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        return False, f"旧门户证书吊销失败：{exc}"
+    return False, "旧证书来源不支持 CA 吊销，已保留本地记录"
+
+
+def _issue_portal_cert(replace_old: bool = False) -> None:
     mode = _setting("portal_cert_mode", "step")
-    common_name = _setting("portal_common_name", "127.0.0.1")
+    common_name = _setting("portal_common_name", "https-proxy")
     extra = [v.strip() for v in _setting("portal_sans", "").split(",") if v.strip()]
     sans = [common_name] + extra
     remote = _setting("remote_admin_ip", "").strip()
@@ -422,6 +437,12 @@ def _issue_portal_cert() -> None:
             source = "step"
 
         existing = db.query_one("SELECT * FROM certs WHERE kind='portal'")
+        old_cert_pem = None
+        if replace_old and existing and existing["source"] == "acme" and existing["cert_path"]:
+            try:
+                old_cert_pem = Path(existing["cert_path"]).read_text(encoding="utf-8")
+            except OSError:
+                old_cert_pem = None
         history.snapshot(existing, "reissue portal")
         paths = certs.write_bundle(
             CERTS_DIR / "portal",
@@ -472,6 +493,13 @@ def _issue_portal_cert() -> None:
             )
         db.audit(None, "cert.portal", "门户证书已更新")
         nginx.apply_all(reload=True, strict=False)
+        if replace_old and existing:
+            revoked, detail = _revoke_old_portal_cert(existing, old_cert_pem)
+            db.audit(
+                None,
+                "cert.portal_old_revoked" if revoked else "cert.portal_old_revoke_failed",
+                detail[:800],
+            )
     except Exception as exc:  # noqa: BLE001
         db.audit(None, "cert.portal_failed", str(exc)[:800])
         existing = db.query_one("SELECT id FROM certs WHERE kind='portal'")

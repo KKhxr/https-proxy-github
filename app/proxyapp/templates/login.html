@@ -18,14 +18,26 @@
       <input type="text" name="username" autocomplete="username" required autofocus>
       <label>密码</label>
       <input type="password" name="password" autocomplete="current-password" required>
-      <label class="inline" style="font-weight:400;margin-top:12px">
-        <input type="checkbox" name="remember" value="on"> 记住我（48 小时内免登录）
-      </label>
+      <div class="persist-options">
+        <label class="inline" style="font-weight:400">
+          <input type="radio" name="persist" value="0" {{ 'checked' if persist|int == 0 }}>
+          登录后不保持 Cookie（仅本次浏览器会话）
+        </label>
+        <label class="inline" style="font-weight:400">
+          <input type="radio" name="persist" value="7200" {{ 'checked' if persist|int == 7200 }}>
+          保持 2 小时
+        </label>
+        <label class="inline" style="font-weight:400">
+          <input type="radio" name="persist" value="604800" {{ 'checked' if persist|int == 604800 }}>
+          保持 7 天
+        </label>
+      </div>
       <button class="btn" type="submit">登录</button>
     </form>
     {% if surface in ('admin', 'admin-http', 'direct') %}
     <p class="muted small mt">管理员还需要在下一次步骤中选择 login-proxy.key 完成双因素验证。</p>
     {% endif %}
+    <p class="muted small mt"><a href="/about">关于 · {{ app_version }}</a></p>
     <p class="muted small mt"><a href="/ca/root.pem">下载根证书</a>（安装到设备信任后不再提示证书不受信）</p>
   </div>
 </div>

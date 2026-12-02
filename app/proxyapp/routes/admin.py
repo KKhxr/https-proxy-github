@@ -5,9 +5,11 @@ import ipaddress
 import json
 import shutil
 import socket
+import uuid
 
 import httpx
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse
@@ -28,6 +30,22 @@ from ..flash import set_flash
 
 router = APIRouter(prefix="/admin")
 MODES = {"http-http", "http-https", "https-http", "https-https"}
+
+
+def _validate_https_endpoint(value: str, label: str) -> None:
+    if not value:
+        return
+    parts = urlsplit(value)
+    if parts.scheme != "https" or not parts.hostname:
+        raise ValueError(f"{label} 必须是 https:// 地址")
+    try:
+        infos = socket.getaddrinfo(parts.hostname, parts.port or 443, type=socket.SOCK_STREAM)
+        addresses = [ipaddress.ip_address(info[4][0]) for info in infos]
+    except (socket.gaierror, ValueError) as exc:
+        raise ValueError(f"{label} 主机无法解析：{exc}") from exc
+    for address in addresses:
+        if address.is_link_local or address.is_unspecified or address.is_multicast:
+            raise ValueError(f"{label} 不能指向链路本地/未指定/组播地址")
 
 
 def _guard(request: Request):
@@ -196,12 +214,20 @@ async def users_reset(request: Request, user_id: int):
 @router.post("/users/{user_id}/toggle")
 async def users_toggle(request: Request, user_id: int):
     admin = _guard(request)
+    await _form(request)
     if user_id == admin["id"]:
         return _red("/admin/users", err="不能停用自己")
     target = db.query_one("SELECT * FROM users WHERE id = ?", (user_id,))
     if not target:
         return _red("/admin/users", err="用户不存在")
     active = 0 if target["active"] else 1
+    if not active and target["role"] == "admin":
+        remaining = db.query_one(
+            "SELECT COUNT(*) AS n FROM users WHERE role='admin' AND active=1 AND id != ?",
+            (user_id,),
+        )["n"]
+        if not remaining:
+            return _red("/admin/users", err="不能停用最后一名启用的管理员")
     db.execute("UPDATE users SET active=?, updated_at=? WHERE id=?", (active, db.now_iso(), user_id))
     if not active:
         security.revoke_user_sessions(user_id)
@@ -230,6 +256,7 @@ def ports_page(request: Request):
 @router.post("/ports/requests/{request_id}/approve")
 async def ports_approve(request: Request, request_id: int):
     admin = _guard(request)
+    await _form(request)
     row = db.query_one("SELECT * FROM port_requests WHERE id = ?", (request_id,))
     if not row or row["status"] != "pending":
         return _red("/admin/ports", err="申请不存在或已处理")
@@ -250,6 +277,7 @@ async def ports_approve(request: Request, request_id: int):
 @router.post("/ports/requests/{request_id}/reject")
 async def ports_reject(request: Request, request_id: int):
     admin = _guard(request)
+    await _form(request)
     row = db.query_one("SELECT * FROM port_requests WHERE id = ?", (request_id,))
     if not row or row["status"] != "pending":
         return _red("/admin/ports", err="申请不存在或已处理")
@@ -264,6 +292,7 @@ async def ports_reject(request: Request, request_id: int):
 @router.post("/ports/{port_id}/revoke")
 async def ports_revoke(request: Request, port_id: int):
     admin = _guard(request)
+    await _form(request)
     row = db.query_one("SELECT * FROM ports WHERE id = ?", (port_id,))
     if not row:
         return _red("/admin/ports", err="端口不存在")
@@ -297,6 +326,9 @@ def mappings_page(request: Request):
            WHERE p.port NOT IN (SELECT port FROM mappings) ORDER BY p.port"""
     )
     pending = db.query_one("SELECT COUNT(*) AS n FROM cert_requests WHERE status='pending'")["n"]
+    pending_mappings = db.query_one(
+        "SELECT COUNT(*) AS n FROM mappings WHERE status='pending_approval'"
+    )["n"]
     return render(
         request,
         "admin/mappings.html",
@@ -305,6 +337,7 @@ def mappings_page(request: Request):
         ports=ports,
         modes=sorted(MODES),
         pending_cert_count=pending,
+        pending_mapping_count=pending_mappings,
     )
 
 
@@ -322,6 +355,8 @@ async def mappings_create(request: Request):
         public_path = nginx.normalize_path(str(form.get("public_path", "/")))
         if mode not in MODES or not name:
             raise ValueError("名称或模式不合法")
+        if mode.startswith("https-") and nginx.host_path_conflict(public_host, public_path):
+            raise ValueError("该访问域名 + 路径已被其他 HTTPS 映射占用")
         owner = db.query_one("SELECT * FROM users WHERE id = ? AND active=1", (user_id,))
         if not owner:
             raise ValueError("用户不存在")
@@ -404,6 +439,7 @@ async def mappings_create(request: Request):
 @router.post("/mappings/{mapping_id}/toggle")
 async def mappings_toggle(request: Request, mapping_id: int):
     admin = _guard(request)
+    await _form(request)
     row = db.query_one("SELECT * FROM mappings WHERE id = ?", (mapping_id,))
     if not row:
         return _red("/admin/mappings", err="映射不存在")
@@ -414,9 +450,15 @@ async def mappings_toggle(request: Request, mapping_id: int):
             return _red("/admin/mappings", err="证书未就绪，不能启用")
     db.execute("UPDATE mappings SET status=?, updated_at=? WHERE id=?", (new_status, db.now_iso(), mapping_id))
     try:
-        nginx.apply_all(reload=True, strict=False)
-    except Exception:  # noqa: BLE001
-        pass
+        ok, error = nginx.apply_all(reload=True, strict=False)
+    except Exception as exc:  # noqa: BLE001
+        ok, error = False, str(exc)
+    if not ok:
+        db.execute(
+            "UPDATE mappings SET status='error', last_error=?, updated_at=? WHERE id=?",
+            (error[:800], db.now_iso(), mapping_id),
+        )
+        return _red("/admin/mappings", err=f"状态已修改但 nginx 未生效：{error}")
     db.audit(admin["id"], "mapping.toggle", f"id={mapping_id} status={new_status}")
     return _red("/admin/mappings", ok="状态已更新")
 
@@ -473,12 +515,88 @@ async def mappings_revoke(request: Request, mapping_id: int):
     return _red("/admin/mappings", ok="映射和证书已吊销并删除")
 
 
+@router.post("/mappings/{mapping_id}/approve")
+async def mappings_approve(request: Request, mapping_id: int):
+    admin = _guard(request)
+    await _form(request)
+    row = db.query_one("SELECT * FROM mappings WHERE id = ?", (mapping_id,))
+    if not row or row["status"] != "pending_approval":
+        return _red("/admin/mappings", err="映射不存在或不在待审批状态")
+
+    tls = str(row["mode"]).startswith("https-")
+    if nginx.host_path_conflict(nginx.validate_public_host(row["public_host"]), nginx.normalize_path(row["public_path"]), mapping_id):
+        return _red("/admin/mappings", err="该访问域名 + 路径已被其他 HTTPS 映射占用")
+    if tls:
+        waiting = db.query_one(
+            """SELECT * FROM cert_requests WHERE mapping_id=? AND status='waiting_mapping'
+               ORDER BY id DESC LIMIT 1""",
+            (mapping_id,),
+        )
+        if not waiting:
+            return _red("/admin/mappings", err="证书申请信息缺失，请让用户重新提交映射")
+        db.execute(
+            "UPDATE cert_requests SET status='pending', note='' WHERE id=?",
+            (waiting["id"],),
+        )
+        db.execute(
+            "UPDATE mappings SET status='pending_cert', last_error='', updated_at=? WHERE id=?",
+            (db.now_iso(), mapping_id),
+        )
+        message = "映射已批准，等待证书审批"
+    else:
+        db.execute(
+            "UPDATE mappings SET status='active', last_error='', updated_at=? WHERE id=?",
+            (db.now_iso(), mapping_id),
+        )
+        try:
+            ok, error = nginx.apply_all(reload=True, strict=False)
+        except Exception as exc:  # noqa: BLE001
+            ok, error = False, str(exc)
+        if not ok:
+            db.execute(
+                "UPDATE mappings SET status='error', last_error=?, updated_at=? WHERE id=?",
+                (error[:800], db.now_iso(), mapping_id),
+            )
+            return _red("/admin/mappings", err=f"映射已批准但 nginx 未生效：{error}")
+        message = "映射已批准并生效"
+    db.audit(admin["id"], "mapping.approve", f"id={mapping_id} port={row['port']}")
+    return _red("/admin/mappings", ok=message)
+
+
+@router.post("/mappings/{mapping_id}/reject")
+async def mappings_reject(request: Request, mapping_id: int):
+    admin = _guard(request)
+    await _form(request)
+    row = db.query_one("SELECT * FROM mappings WHERE id = ?", (mapping_id,))
+    if not row or row["status"] != "pending_approval":
+        return _red("/admin/mappings", err="映射不存在或不在待审批状态")
+    db.execute(
+        "UPDATE mappings SET status='rejected', last_error='管理员拒绝', updated_at=? WHERE id=?",
+        (db.now_iso(), mapping_id),
+    )
+    db.execute(
+        """UPDATE cert_requests SET status='rejected', note='映射审批未通过'
+             WHERE mapping_id=? AND status='waiting_mapping'""",
+        (mapping_id,),
+    )
+    try:
+        ok, error = nginx.apply_all(reload=True, strict=False)
+    except Exception as exc:  # noqa: BLE001
+        ok, error = False, str(exc)
+    db.audit(admin["id"], "mapping.reject", f"id={mapping_id} port={row['port']}")
+    if not ok:
+        return _red("/admin/mappings", err=f"映射已拒绝，但 nginx 热加载失败：{error}")
+    return _red("/admin/mappings", ok="映射已拒绝")
+
+
 @router.post("/mappings/{mapping_id}/delete")
 async def mappings_delete(request: Request, mapping_id: int):
     admin = _guard(request)
+    await _form(request)
     row = db.query_one("SELECT * FROM mappings WHERE id = ?", (mapping_id,))
     if not row:
         return _red("/admin/mappings", err="映射不存在")
+    db.execute("DELETE FROM cert_requests WHERE mapping_id = ?", (mapping_id,))
     db.execute("DELETE FROM mappings WHERE id = ?", (mapping_id,))
     db.execute("UPDATE certs SET status='revoked' WHERE mapping_id = ?", (mapping_id,))
     try:
@@ -597,6 +715,17 @@ def _ring_for_kind(kind: str):
 # --------------------------------------------------------------------------- #
 # certificates
 # --------------------------------------------------------------------------- #
+def _save_cert_identity(form, prefix: str) -> None:
+    common = str(form.get(f"{prefix}_common_name") or "").strip()
+    sans = str(form.get(f"{prefix}_sans") or "").strip()
+    try:
+        identifiers = certs.identifiers_for_mapping(common, sans)
+    except certs.CertError as exc:
+        raise ValueError(str(exc).replace("映射名称", "证书名称")) from exc
+    db.set_setting(f"{prefix}_common_name", identifiers[0]["value"])
+    db.set_setting(f"{prefix}_sans", ",".join(i["value"] for i in identifiers[1:]))
+
+
 @router.get("/certs")
 def certs_page(request: Request):
     _guard(request)
@@ -610,6 +739,7 @@ def certs_page(request: Request):
     requests_rows = db.query(
         """SELECT r.*, u.username, m.port FROM cert_requests r
              JOIN users u ON u.id = r.user_id LEFT JOIN mappings m ON m.id = r.mapping_id
+            WHERE r.status != 'waiting_mapping'
             ORDER BY CASE r.status WHEN 'pending' THEN 0 ELSE 1 END, r.id DESC LIMIT 100"""
     )
     challenges = tasks.pending_challenges()
@@ -626,6 +756,10 @@ def certs_page(request: Request):
         portal_ring=_ring_for_kind("portal"),
         admin_ring=_ring_for_kind("admin"),
         step_ready=stepca.configured(),
+        portal_common=db.get_setting("portal_common_name", "https-proxy"),
+        portal_sans=db.get_setting("portal_sans", ""),
+        admin_common=db.get_setting("admin_common_name", "https-proxy"),
+        admin_sans=db.get_setting("admin_sans", ""),
     )
 
 
@@ -643,6 +777,13 @@ async def cert_approve(request: Request, request_id: int):
     if not 1 <= days <= 356:
         return _red("/admin/certs", err="签发天数必须是 1–356 天")
     auto_renew = 1 if form.get("auto_renew") else 0
+    try:
+        identifiers = json.loads(row["identifiers"] or "[]")
+    except (TypeError, ValueError):
+        identifiers = []
+    wildcard = any(str(item.get("value", "")).startswith("*.") for item in identifiers if isinstance(item, dict))
+    if wildcard and not form.get("allow_wildcard"):
+        return _red("/admin/certs", err="通配符证书需要额外勾选“允许通配符”后才能批准")
     db.execute(
         """UPDATE cert_requests SET status='approved', days=?, auto_renew=?,
                decided_at=?, decided_by=? WHERE id=?""",
@@ -660,6 +801,7 @@ async def cert_approve(request: Request, request_id: int):
 @router.post("/certs/requests/{request_id}/reject")
 async def cert_reject(request: Request, request_id: int):
     admin = _guard(request)
+    await _form(request)
     row = db.query_one("SELECT * FROM cert_requests WHERE id = ?", (request_id,))
     if not row or row["status"] not in {"pending", "failed"}:
         return _red("/admin/certs", err="申请不存在或已处理")
@@ -676,6 +818,7 @@ async def cert_reject(request: Request, request_id: int):
 @router.post("/certs/{cert_id}/renew")
 async def cert_renew(request: Request, cert_id: int):
     admin = _guard(request)
+    await _form(request)
     row = db.query_one("SELECT * FROM certs WHERE id = ?", (cert_id,))
     if not row:
         return _red("/admin/certs", err="证书不存在")
@@ -754,6 +897,12 @@ async def cert_history_restore(request: Request, history_id: int):
 @router.post("/certs/admin-issue")
 async def cert_admin_issue(request: Request):
     admin = _guard(request)
+    form = await _form(request)
+    if "admin_common_name" in form or "admin_sans" in form:
+        try:
+            _save_cert_identity(form, "admin")
+        except ValueError as exc:
+            return _red("/admin/certs", err=str(exc))
     if not stepca.configured():
         return _red(
             "/admin/certs",
@@ -770,6 +919,7 @@ async def cert_admin_issue(request: Request):
 @router.post("/certs/portal-issue")
 async def cert_portal_issue(request: Request):
     admin = _guard(request)
+    await _form(request)
     mode = db.get_setting("portal_cert_mode", "step") or "step"
     if mode == "upload":
         return _red("/admin/certs", err="门户证书当前设置为手动上传，请使用下方上传区续签")
@@ -783,9 +933,32 @@ async def cert_portal_issue(request: Request):
     return _red("/admin/certs", ok="已提交门户证书签发，完成后刷新页面查看新环")
 
 
+@router.post("/certs/portal-replace")
+async def cert_portal_replace(request: Request):
+    admin = _guard(request)
+    form = await _form(request)
+    try:
+        _save_cert_identity(form, "portal")
+    except ValueError as exc:
+        return _red("/admin/certs", err=str(exc))
+    mode = db.get_setting("portal_cert_mode", "step") or "step"
+    if mode == "upload":
+        return _red("/admin/certs", err="门户证书当前设置为手动上传，不能自动更换重签")
+    if mode == "step" and not stepca.configured():
+        return _red(
+            "/admin/certs",
+            err="step-ca 尚未配置完整：请先在“设置 → step-ca”填写 provisioner 密码并获取根证书",
+        )
+    if not tasks.start_portal_cert(replace_old=True):
+        return _red("/admin/certs", err="门户证书任务正在运行，请稍后再试")
+    db.audit(admin["id"], "cert.portal_replace", "吊销旧证书并重签")
+    return _red("/admin/certs", ok="已提交吊销旧门户证书并重签，完成后刷新页面查看新环")
+
+
 @router.post("/challenges/{challenge_id}/confirm")
 async def challenge_confirm(request: Request, challenge_id: int):
     admin = _guard(request)
+    await _form(request)
     ok = tasks.confirm_manual_challenge(challenge_id)
     if not ok:
         return _red("/admin/certs", err="该验证已结束或不存在")
@@ -803,6 +976,23 @@ def logs_page(request: Request, hours: int = 24):
 
     data = accesslog.summary(max(1, min(24 * 30, hours)))
     return render(request, "admin/logs.html", data=data, hours=hours)
+
+
+@router.post("/logs/clear")
+async def logs_clear(request: Request):
+    admin = _guard(request)
+    await _form(request)
+    from ..services import accesslog
+
+    try:
+        result = accesslog.clear_with_backup()
+    except Exception as exc:  # noqa: BLE001
+        return _red("/admin/logs", err=f"清除日志失败：{exc}")
+    db.audit(admin["id"], "logs.clear", f"rows={result['rows']}")
+    return _red(
+        "/admin/logs",
+        ok=f"已清空 {result['rows']} 条明细，累计统计保留；完整备份保存在 data/logs/backup/",
+    )
 
 
 @router.get("/audit")
@@ -857,12 +1047,27 @@ def settings_page(request: Request):
 async def settings_save(request: Request):
     admin = _guard(request)
     form = await _form(request)
+    cidr_raw = str(form.get("admin_allowed_cidrs", "") or "")
+    if cidr_raw.strip():
+        for line in cidr_raw.replace(",", "\n").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                ipaddress.ip_network(line, strict=False)
+            except ValueError:
+                return _red("/admin/settings", err=f"管理 ACL 中有非法 CIDR：{line}")
     remote_ip = str(form.get("remote_admin_ip", "")).strip()
     if remote_ip:
         try:
             ipaddress.ip_address(remote_ip)
         except ValueError:
             return _red("/admin/settings", err="远程管理 IP 不合法，请填写 IPv4 或 IPv6 地址")
+    try:
+        _validate_https_endpoint(str(form.get("step_ca_url", "") or ""), "step-ca URL")
+        _validate_https_endpoint(str(form.get("acme_directory", "") or ""), "ACME 目录")
+    except ValueError as exc:
+        return _red("/admin/settings", err=str(exc))
     for key in SIMPLE_SETTINGS:
         if key in form:
             db.set_setting(key, str(form.get(key, "")).strip())
@@ -885,6 +1090,9 @@ async def settings_save(request: Request):
 
     if form.get("step_provisioner_password"):
         db.set_setting("step_provisioner_password_enc", crypto.encrypt_text(str(form.get("step_provisioner_password"))))
+    eab_hmac = str(form.get("acme_eab_hmac") or "").strip()
+    if eab_hmac:
+        db.set_setting("acme_eab_hmac_enc", crypto.encrypt_text(eab_hmac))
     if form.get("dns_provider_id"):
         db.set_setting("dns_provider_id", str(form.get("dns_provider_id")))
     if form.get("dns_mode"):
@@ -908,7 +1116,7 @@ def _root_verify(pem: str, filename: str) -> tuple[str | bool, str | None]:
         certs.load_certificates(pem)
     except Exception as exc:  # noqa: BLE001
         return False, f"根证书解析失败：{exc}"
-    path = TMP_DIR / filename
+    path = TMP_DIR / f"settings-test-{uuid.uuid4().hex}.pem"
     path.write_text(pem, encoding="utf-8")
     return str(path), None
 
@@ -1018,8 +1226,17 @@ async def settings_fetch_root(request: Request):
     admin = _guard(request)
     await _form(request)
     base = (db.get_setting("step_ca_url") or "https://127.0.0.1:9000").rstrip("/")
+    existing_root = (db.get_setting("step_root_pem") or "").strip()
+    verify_path = None
+    if existing_root:
+        verify_path = TMP_DIR / f"fetch-root-{uuid.uuid4().hex}.pem"
+        verify_path.write_text(existing_root, encoding="utf-8")
     try:
-        response = httpx.get(base + "/roots.pem", verify=False, timeout=10)
+        response = httpx.get(
+            base + "/roots.pem",
+            verify=str(verify_path) if verify_path else False,
+            timeout=10,
+        )
         response.raise_for_status()
         pem = response.text.strip()
         if "BEGIN CERTIFICATE" not in pem:
@@ -1028,6 +1245,9 @@ async def settings_fetch_root(request: Request):
         db.set_setting("acme_root_pem", pem)
     except Exception as exc:  # noqa: BLE001
         return _red("/admin/settings", err=f"获取根证书失败：{exc}")
+    finally:
+        if verify_path:
+            verify_path.unlink(missing_ok=True)
     db.audit(admin["id"], "settings.fetch_root", base)
     return _red("/admin/settings", ok="已从 step-ca 获取根证书并填入两个 PEM 字段，请保存")
 
@@ -1057,6 +1277,7 @@ async def dns_add(request: Request):
 @router.post("/settings/dns/{provider_id}/delete")
 async def dns_delete(request: Request, provider_id: int):
     admin = _guard(request)
+    await _form(request)
     db.execute("DELETE FROM dns_providers WHERE id = ?", (provider_id,))
     if db.get_setting("dns_provider_id") == str(provider_id):
         db.set_setting("dns_provider_id", "")

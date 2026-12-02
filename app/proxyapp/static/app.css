@@ -38,6 +38,14 @@ a:hover { text-decoration: underline; }
   top: 0;
   z-index: 20;
 }
+.topbar .about-link {
+  color: #d1d5db; font-size: 12px; padding: 5px 9px; border: 1px solid #374151;
+  border-radius: 999px; white-space: nowrap;
+}
+.topbar .about-link:hover { color: #fff; background: #1f2937; text-decoration: none; }
+.topbar .version-badge {
+  color: #93c5fd; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px;
+}
 .topbar .brand { color: #fff; font-weight: 700; letter-spacing: .3px; white-space: nowrap; }
 .topbar .brand:hover { text-decoration: none; }
 .topbar nav { display: flex; gap: 4px; flex: 1; flex-wrap: wrap; }
@@ -182,3 +190,10 @@ pre.code { background: #0f172a; color: #e2e8f0; padding: 14px; border-radius: 8p
 
 .ring-actions { margin: 10px 0 8px; }
 .ring-actions form { margin: 0; }
+
+.persist-options { display: flex; flex-direction: column; gap: 6px; margin: 12px 0 4px; }
+.persist-options label { margin: 0; font-weight: 400; }
+
+.about-list { display: grid; grid-template-columns: 100px 1fr; gap: 10px 14px; margin: 18px 0; }
+.about-list dt { color: var(--muted); font-weight: 600; font-size: 13px; }
+.about-list dd { margin: 0; word-break: break-all; }

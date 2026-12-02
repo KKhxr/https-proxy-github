@@ -16,6 +16,7 @@ os.environ["APP_SECRET"] = "unit-test-secret"
 os.environ["COOKIE_SECURE"] = "0"
 os.environ["NGINX_SKIP_RELOAD"] = "1"
 os.environ["SETUP_TOKEN"] = ""
+os.environ["DISABLE_BACKGROUND"] = "1"
 
 from proxyapp import db  # noqa: E402
 

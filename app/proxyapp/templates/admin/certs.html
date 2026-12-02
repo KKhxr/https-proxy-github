@@ -66,6 +66,40 @@
   {{ ring_card('管理口证书', admin_ring, 'admin', step_ready) }}
 </div>
 
+<div class="grid cols-2" id="cert-identity">
+  <div class="card">
+    <h3>门户证书 SAN</h3>
+    <form method="post" action="/admin/certs/portal-replace">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <label>证书名称</label>
+      <input type="text" name="portal_common_name" value="{{ portal_common or 'https-proxy' }}" required>
+      <label>SAN 列表 <span class="hint">（逗号分隔，名称会自动作为第一个 SAN）</span></label>
+      <input type="text" name="portal_sans" value="{{ portal_sans }}" placeholder="https-proxy, 192.0.2.10">
+      <p class="muted small">
+        默认名称 <span class="mono">https-proxy</span>；可自定义域名/IP。保存后先签发新证书，成功后再吊销旧证书并热加载。
+        远程管理 IP 会自动加入 SAN。
+      </p>
+      <button class="btn" type="submit">保存并吊销重签门户证书</button>
+    </form>
+  </div>
+  <div class="card">
+    <h3>管理口证书 SAN</h3>
+    <form method="post" action="/admin/certs/admin-issue">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <label>证书名称</label>
+      <input type="text" name="admin_common_name" value="{{ admin_common or 'https-proxy' }}" required>
+      <label>SAN 列表 <span class="hint">（逗号分隔，名称会自动作为第一个 SAN）</span></label>
+      <input type="text" name="admin_sans" value="{{ admin_sans }}" placeholder="https-proxy, 192.0.2.10">
+      <p class="muted small">
+        默认名称 <span class="mono">https-proxy</span>；保存后用 step-ca 重签管理口证书。
+        远程管理 IP 会自动加入 SAN。
+      </p>
+      <button class="btn" type="submit" {{ 'disabled' if not step_ready }}
+              title="{{ '先完成 step-ca 配置' if not step_ready else '保存并重签管理口证书' }}">保存并重签管理口证书</button>
+    </form>
+  </div>
+</div>
+
 {% if not requests %}
 <div class="card">
   <h3>证书申请</h3>
@@ -100,6 +134,9 @@
             </label>
             <label class="inline small">
               <input type="checkbox" name="auto_renew" {{ 'checked' if r['auto_renew'] }}> 自动续签
+            </label>
+            <label class="inline small">
+              <input type="checkbox" name="allow_wildcard"> 允许通配符
             </label>
             <button class="btn small" type="submit">{{ '重试' if r['status'] == 'failed' else '批准' }}</button>
           </form>

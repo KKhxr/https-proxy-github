@@ -9,9 +9,10 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
 
-from proxyapp import db
+from proxyapp import crypto, db
 from proxyapp.main import app
-from proxyapp.services import access, acme_client, certs, history, nginx
+from proxyapp import security
+from proxyapp.services import access, accesslog, acme_client, certs, history, nginx
 
 CSRF_RE = re.compile(r'name="_csrf" value="([^"]+)"')
 
@@ -45,11 +46,11 @@ def setup_admin(client: TestClient, key, pub: str) -> None:
     assert response.json()["ok"] is True
 
 
-def admin_key_login(key) -> TestClient:
+def admin_key_login(key, persist: str = "0") -> TestClient:
     client = TestClient(app)
     response = client.post(
         "/login",
-        data={"username": "admin", "password": "Passw0rdTest"},
+        data={"username": "admin", "password": "Passw0rdTest", "persist": persist},
         headers={"X-Proxy-Surface": "admin"},
     )
     pending = re.search(r'name="pending_id" value="([^"]+)"', response.text)
@@ -67,6 +68,41 @@ def admin_key_login(key) -> TestClient:
     )
     assert response.url.path == "/admin"
     return client
+
+
+def test_about_page_shows_version_author_and_repos():
+    with TestClient(app) as client:
+        response = client.get("/about")
+        assert response.status_code == 200
+        assert "KKhxr" in response.text
+        assert "v1.1" in response.text
+        assert "github.com/KKhxr/https-proxy" in response.text
+        assert "gitee.com/KKhxr/https-proxy" in response.text
+        assert "热爱电学的小朋友" in response.text
+        assert "space.bilibili.com/3546940740470917" in response.text
+
+
+def test_version_endpoint_and_health_header():
+    with TestClient(app) as client:
+        response = client.get("/version")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["version"] == "v1.1"
+        assert data["author"] == "KKhxr"
+        assert data["github"] == "https://github.com/KKhxr/https-proxy"
+        assert data["bilibili"] == "热爱电学的小朋友"
+        assert data["bilibili_url"] == "https://space.bilibili.com/3546940740470917"
+        health = client.get("/healthz")
+        assert health.status_code == 200
+        assert health.headers.get("x-app-version") == "v1.1"
+
+
+def test_mapping_surface_is_denied():
+    with TestClient(app) as client:
+        response = client.get("/about", headers={"X-Proxy-Surface": "mapping"})
+        assert response.status_code == 404
+        response = client.get("/healthz", headers={"X-Proxy-Surface": "mapping"})
+        assert response.status_code == 404
 
 
 def test_setup_and_admin_dashboard():
@@ -167,6 +203,7 @@ def test_user_port_and_mapping_flow():
         assert response.status_code == 200
 
         created = db.query_one("SELECT * FROM mappings WHERE port = 30002")
+        assert created["status"] == "pending_approval"
         edit_page = user.get(
             f"/portal/mappings/{created['id']}/edit", headers={"X-Proxy-Surface": "portal"}
         )
@@ -186,6 +223,15 @@ def test_user_port_and_mapping_flow():
         )
         assert response.status_code == 200
 
+    mapping = db.query_one("SELECT * FROM mappings WHERE port = 30002")
+    assert mapping and mapping["status"] == "pending_approval"
+
+    admin = admin_key_login(key)
+    page = admin.get("/admin/mappings")
+    response = admin.post(
+        f"/admin/mappings/{mapping['id']}/approve", data={"_csrf": csrf(page.text)}
+    )
+    assert response.status_code == 200
     mapping = db.query_one("SELECT * FROM mappings WHERE port = 30002")
     assert mapping and mapping["status"] == "active"
     assert mapping["name"] == "demo2"
@@ -411,6 +457,39 @@ def test_access_remember_me_controls_cookie_lifetime():
         assert "Max-Age" not in response.headers.get("set-cookie", "")
 
 
+def test_legacy_fernet_ciphertext_still_decrypts():
+    from cryptography.fernet import Fernet
+    from proxyapp.config import LEGACY_FERNET_KEY
+
+    token = Fernet(LEGACY_FERNET_KEY).encrypt(b"legacy-secret").decode("ascii")
+    assert crypto.decrypt_text(token) == "legacy-secret"
+    assert crypto.decrypt_text(crypto.encrypt_text("new-secret")) == "new-secret"
+
+
+def test_public_host_conflict_detection():
+    mapping_id = db.execute(
+        """INSERT INTO mappings(user_id, name, port, mode, public_host, public_path, upstream, status, created_at, updated_at)
+           VALUES (1, 'conflict', 30090, 'https-http', 'conflict.lan', '/', 'http://127.0.0.1:8081',
+                   'active', ?, ?)""",
+        (db.now_iso(), db.now_iso()),
+    )
+    assert nginx.host_path_conflict("conflict.lan", "/") == mapping_id
+    assert nginx.host_path_conflict("conflict.lan", "/", mapping_id) is None
+
+
+def test_upstream_and_redirect_hardening():
+    with pytest.raises(nginx.NginxError):
+        nginx.validate_upstream("http://x.invalid/")
+    with pytest.raises(nginx.NginxError):
+        nginx.validate_upstream("http://169.254.169.254/")
+    with pytest.raises(nginx.NginxError):
+        nginx.validate_upstream("http://127.0.0.1:20943/")
+    assert nginx.validate_upstream("http://127.0.0.1:3782/") == "http://127.0.0.1:3782/"
+    with pytest.raises(nginx.NginxError):
+        nginx.validate_public_host("a" * 101)
+    assert access.safe_next("/\\evil.com") == "/"
+
+
 def test_nginx_access_config():
     nginx.ensure_bootstrap_cert()
     mapping_id = db.execute(
@@ -423,6 +502,8 @@ def test_nginx_access_config():
     cfg = nginx.build_configs()[f"40-mapping-{mapping_id}.conf"]
     assert "auth_request /__proxy_auth;" in cfg
     assert "location = /__proxy_auth" in cfg
+    assert 'X-Proxy-Surface "mapping"' in cfg
+    assert 'X-Mapping-Port ""' in cfg
     assert "location @proxy_login_https" in cfg
     assert "https://$host:20443/access?port=30031&next=$uri" in cfg
     assert "location = /__proxy_login" not in cfg
@@ -527,6 +608,42 @@ def test_mapping_name_is_first_certificate_san():
         certs.identifiers_for_mapping("我的 博客", "")
 
 
+def test_clear_logs_keeps_full_backup():
+    import time
+    from pathlib import Path
+
+    key, pub = new_keypair()
+    with TestClient(app) as client:
+        setup_admin(client, key, pub)
+        db.execute(
+            """INSERT INTO access_log(ts, mapping_id, port, remote, method, uri, status, bytes, host, ua)
+               VALUES (?, NULL, 30001, '192.0.2.1', 'GET', '/demo', 200, 123, 'demo.lan', 'test')""",
+            (time.time(),),
+        )
+        accesslog.ACCESS_LOG.parent.mkdir(parents=True, exist_ok=True)
+        accesslog.ACCESS_LOG.write_text(
+            '{"ts":%d,"port":30001,"uri":"/demo"}\n' % int(time.time()),
+            encoding="utf-8",
+        )
+        page = client.get("/admin/logs")
+        assert "清除日志" in page.text
+        response = client.post("/admin/logs/clear", data={"_csrf": csrf(page.text)})
+        assert response.status_code == 200
+        row = db.query_one("SELECT COUNT(*) AS n, COALESCE(SUM(archived),0) AS a FROM access_log")
+        assert row["n"] == 1
+        assert row["a"] == 1
+        summary = accesslog.summary(24)
+        assert summary["total"] == 1
+        assert summary["bytes"] == 123
+        assert summary["recent"] == []
+
+    backups = sorted((accesslog.LOGS_DIR / "backup").glob("access-log-*.jsonl"))
+    assert backups
+    assert "/demo" in backups[-1].read_text(encoding="utf-8")
+    raw_backups = sorted((accesslog.LOGS_DIR / "backup").glob("nginx-access-*.log"))
+    assert raw_backups and "/demo" in raw_backups[-1].read_text(encoding="utf-8")
+
+
 def test_cert_approval_sets_validity_and_auto_renew(monkeypatch):
     from proxyapp.routes import admin as admin_routes
 
@@ -564,6 +681,123 @@ def test_cert_approval_sets_validity_and_auto_renew(monkeypatch):
         assert row["status"] == "approved"
         assert row["days"] == 30
         assert row["auto_renew"] == 1
+
+
+def test_admin_key_login_keeps_persistence_choice():
+    key, pub = new_keypair()
+    with TestClient(app) as client:
+        setup_admin(client, key, pub)
+    admin_key_login(key, persist="604800")
+    row = db.query_one(
+        "SELECT persist_seconds FROM sessions WHERE user_id=1 ORDER BY created_at DESC LIMIT 1"
+    )
+    assert row["persist_seconds"] == 604800
+
+
+def test_login_persistence_options():
+    key, pub = new_keypair()
+    with TestClient(app) as client:
+        setup_admin(client, key, pub)
+    user_id = db.execute(
+        """INSERT INTO users(username, password_hash, role, active, must_change_password,
+               credential_epoch, created_at, updated_at)
+           VALUES ('persistuser', ?, 'user', 1, 0, 1, ?, ?)""",
+        (security.hash_password("PersistPass1"), db.now_iso(), db.now_iso()),
+    )
+    for value, expected_max_age in ((0, None), (7200, 7200), (604800, 604800)):
+        with TestClient(app, follow_redirects=False) as client:
+            response = client.post(
+                "/login",
+                data={
+                    "username": "persistuser",
+                    "password": "PersistPass1",
+                    "persist": str(value),
+                    "next": "/",
+                },
+                headers={"X-Proxy-Surface": "portal"},
+            )
+            assert response.status_code == 303
+            set_cookie = response.headers.get("set-cookie", "")
+            if expected_max_age is None:
+                assert "Max-Age" not in set_cookie
+            else:
+                assert f"Max-Age={expected_max_age}" in set_cookie
+            row = db.query_one(
+                "SELECT persist_seconds FROM sessions WHERE user_id=? ORDER BY created_at DESC LIMIT 1",
+                (user_id,),
+            )
+            assert row["persist_seconds"] == value
+
+
+def test_admin_mapping_approval_queues_certificate():
+    key, pub = new_keypair()
+    with TestClient(app) as client:
+        setup_admin(client, key, pub)
+        mapping_id = db.execute(
+            """INSERT INTO mappings(user_id, name, port, mode, public_path, upstream, status, created_at, updated_at)
+               VALUES (1, 'approve-map', 30084, 'https-http', '/', 'http://127.0.0.1:8081',
+                       'pending_approval', ?, ?)""",
+            (db.now_iso(), db.now_iso()),
+        )
+        request_id = db.execute(
+            """INSERT INTO cert_requests(user_id, mapping_id, identifiers, source, status, note, created_at)
+               VALUES (1, ?, ?, 'step', 'waiting_mapping', '', ?)""",
+            (mapping_id, '[{"type": "ip", "value": "192.0.2.30"}]', db.now_iso()),
+        )
+        page = client.get("/admin/mappings")
+        assert "批准映射" in page.text
+        response = client.post(
+            f"/admin/mappings/{mapping_id}/approve", data={"_csrf": csrf(page.text)}
+        )
+        assert response.status_code == 200
+        assert db.query_one("SELECT status FROM mappings WHERE id=?", (mapping_id,))["status"] == "pending_cert"
+        assert db.query_one("SELECT status FROM cert_requests WHERE id=?", (request_id,))["status"] == "pending"
+
+
+def test_portal_cert_san_custom_and_replace(monkeypatch):
+    from proxyapp.routes import admin as admin_routes
+
+    monkeypatch.setattr(admin_routes.stepca, "configured", lambda: True)
+    called = {}
+    monkeypatch.setattr(
+        admin_routes.tasks,
+        "start_portal_cert",
+        lambda replace_old=False: called.setdefault("replace_old", replace_old) or True,
+    )
+    key, pub = new_keypair()
+    with TestClient(app) as client:
+        setup_admin(client, key, pub)
+        page = client.get("/admin/certs")
+        assert page.status_code == 200
+        assert 'name="portal_common_name"' in page.text
+        response = client.post(
+            "/admin/certs/portal-replace",
+            data={
+                "_csrf": csrf(page.text),
+                "portal_common_name": "portal.example.lan",
+                "portal_sans": "192.0.2.20",
+            },
+        )
+        assert response.status_code == 200
+        assert called.get("replace_old") is True
+        assert db.get_setting("portal_common_name") == "portal.example.lan"
+        assert db.get_setting("portal_sans") == "192.0.2.20"
+        assert "吊销旧门户证书并重签" in response.text
+
+        monkeypatch.setattr(admin_routes.stepca, "test_connection", lambda: (True, ""))
+        monkeypatch.setattr(admin_routes.tasks, "start_admin_cert", lambda: True)
+        page = client.get("/admin/certs")
+        response = client.post(
+            "/admin/certs/admin-issue",
+            data={
+                "_csrf": csrf(page.text),
+                "admin_common_name": "admin.example.lan",
+                "admin_sans": "192.0.2.21",
+            },
+        )
+        assert response.status_code == 200
+        assert db.get_setting("admin_common_name") == "admin.example.lan"
+        assert db.get_setting("admin_sans") == "192.0.2.21"
 
 
 def test_admin_revoke_mapping_and_certificate():

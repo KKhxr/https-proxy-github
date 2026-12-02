@@ -4,8 +4,10 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .. import db
@@ -99,7 +101,7 @@ def cleanup() -> None:
         return
     _last_cleanup = time.time()
     cutoff = time.time() - 30 * 86400
-    db.execute("DELETE FROM access_log WHERE ts < ?", (cutoff,))
+    db.execute("DELETE FROM access_log WHERE ts < ? AND archived = 0", (cutoff,))
     db.execute("DELETE FROM sessions WHERE expires_at < ? OR revoked = 1", (time.time() - 86400,))
     db.execute("DELETE FROM pending_logins WHERE expires_at < ?", (time.time() - 3600,))
     from datetime import timedelta
@@ -122,6 +124,37 @@ def start() -> None:
             time.sleep(15)
 
     threading.Thread(target=loop, name="access-log", daemon=True).start()
+
+
+def clear_with_backup() -> dict:
+    """Hide all access logs from the UI, but keep full backups on disk."""
+    with _lock:
+        backup_dir = LOGS_DIR / "backup"
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            backup_dir.chmod(0o700)
+        except OSError:
+            pass
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
+        db_backup = backup_dir / f"access-log-{stamp}.jsonl"
+        raw_backup = backup_dir / f"nginx-access-{stamp}.log"
+
+        rows = db.query("SELECT * FROM access_log ORDER BY id")
+        with open(db_backup, "w", encoding="utf-8") as fh:
+            for row in rows:
+                fh.write(json.dumps(dict(row), ensure_ascii=False) + "\n")
+        if ACCESS_LOG.exists():
+            shutil.copy2(ACCESS_LOG, raw_backup)
+        else:
+            raw_backup = None
+
+        detail_rows = sum(1 for row in rows if not int(row["archived"] or 0))
+        db.execute("UPDATE access_log SET archived = 1 WHERE archived = 0")
+        return {
+            "rows": detail_rows,
+            "db_backup": str(db_backup),
+            "raw_backup": str(raw_backup) if raw_backup else None,
+        }
 
 
 def summary(hours: int = 24) -> dict:
@@ -147,7 +180,8 @@ def summary(hours: int = 24) -> dict:
         (since,),
     )
     recent = db.query(
-        "SELECT * FROM access_log WHERE ts >= ? ORDER BY ts DESC LIMIT 100", (since,)
+        "SELECT * FROM access_log WHERE ts >= ? AND archived = 0 ORDER BY ts DESC LIMIT 100",
+        (since,),
     )
     return {
         "total": int(total["n"] or 0) if total else 0,

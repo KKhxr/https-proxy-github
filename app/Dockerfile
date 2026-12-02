@@ -14,9 +14,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=stepcli /usr/local/bin/step /usr/local/bin/step
 
+LABEL org.opencontainers.image.title="intranet-https-proxy" \
+      org.opencontainers.image.version="v1.1" \
+      org.opencontainers.image.authors="KKhxr" \
+      org.opencontainers.image.source="https://github.com/KKhxr/https-proxy"
+
 WORKDIR /app
-COPY requirements.txt .
-RUN pip install -r requirements.txt
+COPY requirements.lock .
+RUN pip install -r requirements.lock
 
 COPY proxyapp ./proxyapp
 RUN mkdir -p /data
